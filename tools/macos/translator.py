@@ -141,7 +141,9 @@ def main(argv=None):
     parser.add_argument("--wine", help="Wine root, bin/wine, MetalSharp Wine or CrossOver application")
     parser.add_argument("--gptk", help="GPTK 4 beta 4 redist/lib or containing directory")
     parser.add_argument("--output", choices=tuple(setup.OUTPUT_SIZES), default="720p",
-                        help="Series S output size, keeping the internal resolution at 1280x720")
+                        help="Series S output size (defaults to 1280x720 internal)")
+    parser.add_argument("--render-mode", choices=tuple(setup.RENDER_SCALES),
+                        help="override the internal render scale for 1080p output")
     parser.add_argument("--vsync", action="store_true",
                         help="synchronize presentation and disable tearing instead of refresh pacing")
     parser.add_argument("--thread-qos", action="store_true",
@@ -159,6 +161,8 @@ def main(argv=None):
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
     args = parser.parse_args(argv)
+    if args.render_mode and args.output != "1080p":
+        parser.error("--render-mode requires --output 1080p")
     if args.prewarm and not (args.play or args.run):
         parser.error("--prewarm requires --play or --run")
     history = None
@@ -214,6 +218,8 @@ def main(argv=None):
     if args.output != "720p":
         overrides.update(LARP_RESOLUTION=setup.OUTPUT_SIZES[args.output],
                          LARP_UPSCALER_SCALE=setup.SERIES_S_SCALES[args.output])
+    if args.render_mode:
+        overrides["LARP_UPSCALER_SCALE"] = setup.RENDER_SCALES[args.render_mode]
     if args.vsync:
         overrides.update(LARP_VSYNC="1", LARP_NO_TEARING="1")
     if launch:

@@ -187,6 +187,14 @@ class Comparison(unittest.TestCase):
             self.assertEqual(len(list(play.glob("play-*.log"))), 4)
             self.assertFalse((play/"data").exists())
 
+            t.main([*args, "--output", "1080p", "--render-mode", "ultra-quality", "--real-frames"])
+            ultra = run.call_args.kwargs["env"]
+            self.assertEqual(ultra["LARP_UPSCALER_SCALE"], "0.77")
+            self.assertEqual(ultra["LARP_FRAME_GENERATION"], "off")
+            self.assertEqual(ultra["LARP_MACOS_DRAW_HISTORY"], env["LARP_MACOS_DRAW_HISTORY"])
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                t.main([*args, "--render-mode", "ultra-quality"])
+
             run.reset_mock()
             args = ["crossarch", "--wine", "arm", "--output", "1080p", "--vsync", "--play", "--prewarm"]
             t.main(args)
