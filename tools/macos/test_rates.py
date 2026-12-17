@@ -12,6 +12,16 @@ class Samples(unittest.TestCase):
     fault = "[ERROR] ExecuteCL MTL4 completion error: Error Domain=MTL4CommandQueueErrorDomain"
     banner = "2026-01-01T00:00:00Z INFO vodka: host: Wine 11.0"
 
+    def test_dxr_anchor_excludes_loading_but_keeps_later_idle_intervals(self):
+        idle = self.row.replace("recorded=123", "recorded=0")
+        lines = [idle, self.row.replace("01Z", "02Z"), idle.replace("01Z", "03Z"),
+                 idle.replace("01Z", "04Z")]
+        start = rates.after_dxr(lines, 1)
+        self.assertEqual(start, self.start + dt.timedelta(seconds=3))
+        self.assertEqual([r[2][3] for r in rates.samples(lines, start)], [0])
+        with self.assertRaisesRegex(ValueError, "No DXR"):
+            rates.after_dxr([idle], 0)
+
     def test_terminal_styling_preserves_frame_counts_and_gpu_faults(self):
         styled = "\x1b[2m" + self.row.replace("Z ", "Z\x1b[0m ").replace("=", "\x1b[0m\x1b[2m=\x1b[0m")
         self.assertEqual(list(rates.samples([styled], self.start)), list(rates.samples([self.row], self.start)))

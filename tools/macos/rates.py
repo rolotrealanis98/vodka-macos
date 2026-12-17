@@ -237,6 +237,14 @@ def samples(lines, start, hud=None, audio=None, queues=None, draws=None):
         yield end, seconds, counts, hitches
 
 
+def after_dxr(lines, delay):
+    """Anchor once, then keep slow frames and intervals with no new DXR builds."""
+    for end, _, counts, _ in samples(lines, dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
+        if counts[3]:
+            return end + dt.timedelta(seconds=delay)
+    raise ValueError("No DXR activity recorded; cannot locate the gameplay window")
+
+
 def below_target(intervals, target):
     """Return total and longest contiguous seconds in below-target samples."""
     total = longest = streak = 0.0
@@ -302,6 +310,8 @@ def main():
     parser.add_argument("log", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--start", help="UTC time in gameplay, e.g. 2026-12-12T21:10:00Z")
+    mode.add_argument("--after-dxr", type=float, metavar="SECONDS",
+                      help="start this many seconds after the first interval with DXR builds")
     mode.add_argument("--startup", action="store_true", help="show startup milestones since the Wine host banner")
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--target-fps", type=float, help="measure time below a game FPS target and its 2x present rate")
@@ -331,7 +341,16 @@ def main():
         for elapsed, label in events:
             print(f"{elapsed:7.2f}s  {label}")
         return
-    start = timestamp(args.start)
+    if args.after_dxr is not None:
+        if not math.isfinite(args.after_dxr) or args.after_dxr < 0:
+            parser.error("--after-dxr requires a nonnegative delay")
+        with args.log.open(errors="replace") as log:
+            try:
+                start = after_dxr(log, args.after_dxr)
+            except ValueError as error:
+                parser.error(str(error))
+    else:
+        start = timestamp(args.start)
     if start.tzinfo is None or not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("Supply an explicit time zone and a positive duration")
     duration = 0
@@ -372,7 +391,7 @@ def main():
     if args.target_fps is not None:
         for target, unit, counts in (
             (args.target_fps, "game FPS", ((s, game) for s, game, _ in intervals)),
-            (args.target_fps * 2, "successful presents/s", ((s, shown) for s, _, shown in intervals)),
+            (args.target_fps * (2 if generated else 1), "successful presents/s", ((s, shown) for s, _, shown in intervals)),
         ):
             below, longest = below_target(counts, target)
             print(f"Intervals below {target:g} {unit} total {below:.2f}s ({100 * below / duration:.1f}%), "
