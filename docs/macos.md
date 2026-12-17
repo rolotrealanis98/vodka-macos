@@ -65,6 +65,24 @@ still checks the shader family and state and uses its existing streaming
 budget. With `--output 1080p`, `--render-mode ultra-quality` requests
 1472×832 and `--render-mode 900p` requests 1600×896 after tile alignment.
 
+CrossArch `--play --learn-stalls --output 1080p --render-mode native --real-frames`
+also selects `LARP_MACOS_PREWARM=traversal`. During render-phase loading,
+the compiler looks beyond the normal streaming window for material families,
+shadow variants and shader pairs related to actual draws. It admits at most
+192 extra jobs per loading worker, in waves of at most two jobs per worker,
+until 12 seconds from the start of the render-phase wait or less than 8 GiB
+of physical or commit headroom. Jobs in flight still finish. Check `traversal`
+in the render-phase line for actual admissions, not just plan size.
+
+Four streaming slots per worker are reserved for idle compilation after
+ray tracing begins. Newly drawn materials take priority over the old history.
+To evaluate candidate selection offline, run the ignored `adaptive::tests::replay`
+with `VODKA_REPLAY_DIR` pointing to a private copy of the earlier creation
+and shader lists, `drawn-pipelines.txt` extended through the test drive,
+`VODKA_REPLAY_PREFIX` set to the earlier draw count, and `VODKA_REPLAY_STALLS`
+pointing to a local file of stalled keys, one per line. The latter is used
+only for scoring. Matches measure coverage, not driver completion or FPS.
+
 Close the game and run `sh ./start-macos.sh --prewarm` to compile and launch.
 The command uses the saved installation or the normal path picker. You can
 also pass a game path after `--prewarm`. The launcher runs

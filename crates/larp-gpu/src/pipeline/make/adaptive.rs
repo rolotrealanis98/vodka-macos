@@ -279,10 +279,20 @@ impl Predictor {
             && f.exact.pixel.is_some_and(|id| self.exact.0[&id].0 > 0)
             && f.related.pixel.is_some_and(|id| self.related.0[&id].0 > 0)
     }
+
+    // The ordinary score favors frequent stages. Look deeper for matching
+    // material families, shadow passes and pairs reusing a drawn binary.
+    fn traversal_match(&self, f: Features) -> bool {
+        f.exact.geometry.is_some() && (self.drawn_pairs.contains(&f.variants)
+            || f.exact.pixel.is_none() && self.variants.score(f.variants) > 0
+            || self.paired_tag(f).is_some() && f.exact.ids().any(|id| self.exact.0[&id].0 > 0))
+    }
 }
 
 #[derive(Default)]
 struct Plan {
+    traversal: VecDeque<Arc<Pending>>,
+    idle_reserve: usize,
     // Variants of newly encountered materials take precedence in play.
     siblings: HashMap<u64, Vec<Arc<Pending>>>,
     recent: VecDeque<Arc<Pending>>,
@@ -300,6 +310,12 @@ struct Plan {
 }
 
 impl Plan {
+    fn charge_ranked(&mut self) {
+        if self.remaining > self.idle_reserve {
+            self.remaining -= 1;
+        }
+    }
+
     // A cold driver may exhaust the streaming window before even the
     // ordinary ranked list drains. Spend the reserve on known draws first.
     fn next_loading(&mut self, extended: bool, spare: bool) -> Option<(Arc<Pending>, LoadingSource)> {
@@ -439,6 +455,7 @@ pub(super) fn prepare() -> usize {
     };
     let extended = extended_loading();
     let cross = extended && crate::console::current() == crate::console::Console::SeriesX;
+    let traversal = extended && !cross && std::env::var("LARP_MACOS_PREWARM").as_deref() == Ok("traversal");
     let hitches = if extended && !cross {
         super::super::created::hitches()
     } else {
@@ -479,12 +496,12 @@ pub(super) fn prepare() -> usize {
                 extended && history.mixed_variant(stages),
                 !hitches.is_empty() && history.hitch_variant(stages) && p.graphics.as_deref().is_some_and(single_target),
             );
-            ranked.push((score, hints, p));
+            ranked.push((score, hints, p, traversal && history.traversal_match(stages)));
         } else if cross && let Some(hits) = history.cross_profile(stages) {
             additional.push((hits, stages.exact, p));
         }
     }
-    ranked.sort_unstable_by(|(sa, _, a), (sb, _, b)| sb.cmp(sa).then_with(|| a.key().cmp(b.key())));
+    ranked.sort_unstable_by(|(sa, _, a, _), (sb, _, b, _)| sb.cmp(sa).then_with(|| a.key().cmp(b.key())));
     let mut count = 0;
     let mut loading = true;
     // Only streaming may spend the reserve. The blocking and in-game
@@ -494,14 +511,20 @@ pub(super) fn prepare() -> usize {
         tracing::info!(candidates = plan.early_reserve.len(), "pipelines: Series X cross-profile predictions");
     }
     if extended {
-        prioritize_mixed(&mut ranked, slots, |(_, (_, _, mixed, _), _)| *mixed);
+        prioritize_mixed(&mut ranked, slots, |(_, (_, _, mixed, _), _, _)| *mixed);
         if !history.slow_pairs.is_empty() {
-            let costly = take_hitch_variants(&mut ranked, slots, |(_, (_, _, _, hit), _)| *hit);
-            plan.early_reserve.extend(costly.map(|(_, _, p)| p));
+            let costly = take_hitch_variants(&mut ranked, slots, |(_, (_, _, _, hit), _, _)| *hit);
+            plan.early_reserve.extend(costly.map(|(_, _, p, _)| p));
             tracing::info!(candidates = plan.early_reserve.len(), "pipelines: Series S prior hitch variants");
         }
     }
-    let mut ranked = ranked.into_iter().map(|(_, (pixel, pair, _, _), p)| ((pixel, pair), p));
+    if traversal {
+        plan.idle_reserve = slots * 4;
+        plan.traversal = traversal_candidates(&ranked, slots, |(_, _, p, matched)| matched.then(|| p.clone()));
+        tracing::info!(candidates = plan.traversal.len(), idle_reserve = plan.idle_reserve,
+            "pipelines: traversal loading plan");
+    }
+    let mut ranked = ranked.into_iter().map(|(_, (pixel, pair, _, _), p, _)| ((pixel, pair), p));
     for (_, p) in ranked.by_ref().take(slots * (24 + 64)) {
         if loading && count % 16 == 0 {
             loading = room_for_predictions(false, avail_memory_headroom());
@@ -515,7 +538,7 @@ pub(super) fn prepare() -> usize {
         }
     }
     if overlap {
-        let reserve = slots * 128 - plan.early_reserve.len();
+        let reserve = slots * 128 - plan.early_reserve.len() - plan.idle_reserve;
         let hints = ranked.map(|((pixel, pair), p)| (pixel, pair, p));
         plan.streaming = streaming_candidates(hints, slots, reserve, extended);
     }
@@ -524,6 +547,33 @@ pub(super) fn prepare() -> usize {
     }
     let _ = PLAN.set(Mutex::new(plan));
     count
+}
+
+// Do not displace regular loading jobs. Use only the tail beyond the
+// streaming window. The original Pending and its exact state are shared.
+fn traversal_candidates<T, P>(ranked: &[T], workers: usize, pick: impl Fn(&T) -> Option<P>) -> VecDeque<P> {
+    ranked.iter().skip(workers * (24 + 64 + 128)).filter_map(pick).take(workers * 192).collect()
+}
+
+pub(super) fn fill_traversal(began: Instant) -> (usize, bool) {
+    let Some(plan) = PLAN.get() else { return (0, false) };
+    let mut plan = plan.lock().unwrap_or_else(|e| e.into_inner());
+    if plan.traversal.is_empty() {
+        return (0, false);
+    }
+    if began.elapsed() >= Duration::from_secs(12) || !room_for_predictions(true, avail_memory_headroom()) {
+        plan.traversal.clear();
+        return (0, false);
+    }
+    let slots = (2 * WORKERS.load(Ordering::Relaxed).min(24)).saturating_sub(waiting()) as usize;
+    let mut count = 0;
+    while count < slots && let Some(p) = plan.traversal.pop_front() {
+        if eligible(&p) {
+            p.mark_preload_drawn();
+            count += usize::from(enqueue(&p, QUEUED));
+        }
+    }
+    (count, !plan.traversal.is_empty())
 }
 
 // Use the tail of a short load to run part of the idle plan before play.
@@ -691,7 +741,7 @@ fn recover_draws(start: Instant, workers: usize) {
         }
     }
     // Keep the same overall streaming limit, including early predictions.
-    let reserve = (workers.min(24) * 128).saturating_sub(plan.early_reserve.len());
+    let reserve = (workers.min(24) * 128).saturating_sub(plan.early_reserve.len() + plan.idle_reserve);
     recovered.truncate(reserve);
     let count = recovered.len();
     plan.trace_replay = std::env::var("LARP_MACOS_TRACE_REPLAY").as_deref() == Ok("1");
@@ -763,7 +813,7 @@ fn fill_ranked(slots: usize, extended: bool) -> (usize, bool) {
             p.mark_preload_drawn();
             if enqueue(&p, QUEUED) {
                 match source {
-                    LoadingSource::Ranked => plan.remaining = plan.remaining.saturating_sub(1),
+                    LoadingSource::Ranked => plan.charge_ranked(),
                     LoadingSource::Recovered => plan.replayed += 1,
                     LoadingSource::Reserve => {}
                 }
@@ -832,14 +882,18 @@ pub(super) fn idle_tick(mut request: Option<&mut live::Request>) {
     }
     let Some(plan) = PLAN.get() else { return };
     let mut plan = plan.lock().unwrap_or_else(|e| e.into_inner());
-    if !manual && plan.remaining == 0 {
+    let traversal = plan.idle_reserve > 0;
+    if !manual && (plan.remaining == 0 || (traversal && !crate::rt::MAC_DXR_STARTED.load(Ordering::Relaxed))) {
         return;
     }
     let draws = std::mem::take(&mut *FIRST_DRAWS.lock().unwrap_or_else(|e| e.into_inner()));
     for p in draws {
+        if traversal && prior_draws().contains(p.key()) {
+            continue;
+        }
         for id in Stages::of(&p).ids() {
             if let Some(group) = plan.siblings.remove(&id) {
-                plan.recent.extend(group.into_iter().take(8));
+                plan.recent.extend(group.into_iter().filter(|p| !traversal || eligible(p)).take(8));
             }
         }
     }
@@ -852,6 +906,9 @@ pub(super) fn idle_tick(mut request: Option<&mut live::Request>) {
             p.mark_preload_drawn();
             if enqueue(&p, QUEUED) {
                 plan.remaining = plan.remaining.saturating_sub(1);
+                if traversal && plan.remaining < plan.idle_reserve && plan.remaining.is_multiple_of(16) {
+                    tracing::info!(remaining = plan.remaining, "pipelines: traversal idle budget");
+                }
                 if manual && let Some(r) = request {
                     r.admitted();
                 }
@@ -881,6 +938,22 @@ mod tests {
         }
         assert_eq!(predictor.states.len(), MAX_CACHED_STATES);
         assert_eq!(predictor.state_hint(first), expected);
+    }
+
+    #[test]
+    fn traversal_spends_only_deep_matches_and_keeps_idle_capacity() {
+        let ranked: Vec<_> = (0..1000).collect();
+        let chosen = traversal_candidates(&ranked, 1, |&i| (i % 2 == 0).then_some(i));
+        assert_eq!(chosen.len(), 192);
+        assert_eq!(chosen[0], 216);
+        assert_eq!(chosen[191], 598);
+        assert!(traversal_candidates(&ranked[..216], 1, |&i| Some(i)).is_empty());
+        let mut plan = Plan { remaining: 64, idle_reserve: 4, ..Plan::default() };
+        for _ in 0..80 { plan.charge_ranked(); }
+        assert_eq!(plan.remaining, 4);
+        plan.remaining -= 1;
+        plan.charge_ranked();
+        assert_eq!(plan.remaining, 3);
     }
 
     #[test]
@@ -1335,6 +1408,25 @@ mod tests {
             (history.score(*s), k, *s)
         }).filter(|(score, _, _)| *score > 0).collect();
         ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        if let Some(path) = std::env::var_os("VODKA_REPLAY_STALLS") {
+            let stalled = std::fs::read_to_string(path).unwrap();
+            let stalls: HashSet<_> = stalled.lines().filter(|k| next.contains(*k)).collect();
+            let mut trial = ranked.clone();
+            prioritize_mixed(&mut trial, workers, |(_, _, f)| history.mixed_variant(*f));
+            take_hitch_variants(&mut trial, workers, |(_, key, f)| {
+                history.hitch_variant(*f) && single.contains(key.as_str())
+            }).for_each(drop);
+            let picks = traversal_candidates(&trial, workers, |(_, k, f)| {
+                history.traversal_match(*f).then_some(k.as_str())
+            });
+            let control = trial.iter().skip(workers * 216).take(picks.len()).map(|(_, k, _)| k.as_str());
+            let counts = |keys: Vec<&str>| (
+                keys.iter().filter(|k| next.contains(**k)).count(),
+                keys.iter().filter(|k| stalls.contains(**k)).count(),
+            );
+            println!("traversal workers={workers} candidates={} stalled={} later/stalls rank={:?} traversal={:?}",
+                picks.len(), stalls.len(), counts(control.collect()), counts(picks.into()));
+        }
         if !hitches.is_empty() {
             // The loading window often expires in the ranked tail.
             // Compare equal admission counts after recovered draws, before

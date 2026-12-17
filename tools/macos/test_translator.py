@@ -211,6 +211,13 @@ class Comparison(unittest.TestCase):
             self.assertEqual(smooth["LARP_UPSCALER_SCALE"], "0.83333333")
             self.assertEqual(smooth["LARP_MACOS_CACHED_DRAWS"], "1")
             self.assertEqual(smooth["LARP_MACOS_OVERLAP_PREWARM"], "extended")
+            self.assertNotIn("LARP_MACOS_PREWARM", smooth)
+            t.main([*args, "--output", "1080p", "--render-mode", "native", "--real-frames", "--learn-stalls"])
+            native = run.call_args.kwargs["env"]
+            self.assertEqual(native["LARP_MACOS_PREWARM"], "traversal")
+            self.assertEqual(native["LARP_UPSCALER_SCALE"], "1.0")
+            self.assertEqual(native["LARP_FRAME_GENERATION"], "off")
+            self.assertEqual(native["LARP_DATA_DIR"], smooth["LARP_DATA_DIR"])
             self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--render-mode", "ultra-quality"])

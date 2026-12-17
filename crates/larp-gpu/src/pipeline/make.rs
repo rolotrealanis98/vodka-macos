@@ -2068,13 +2068,18 @@ pub fn wait_until_all_made() {
     sync_driver_compiler_priority(true);
     let mut predicted = adaptive::prepare();
     let overlap = predicted > 0 && adaptive::overlap_loading();
+    let mut traversal = 0;
     loop {
-        let extra = if predicted > 0 && !overlap { adaptive::fill_loading_slots(began) } else { 0 };
+        let (extra, more) = if overlap {
+            let (n, more) = adaptive::fill_traversal(began);
+            traversal += n;
+            (n, more)
+        } else if predicted > 0 { (adaptive::fill_loading_slots(began), false) } else { (0, false) };
         predicted += extra;
-        if !phases_pending(&LISTING, &WAITING) {
+        if !more && !phases_pending(&LISTING, &WAITING) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(if extra > 0 { 10 } else { 50 }));
+        std::thread::sleep(Duration::from_millis(if more { 5 } else if extra > 0 { 10 } else { 50 }));
     }
     set_worker_phase(&AT_PHASES, false);
     sync_driver_compiler_priority(false);
@@ -2087,6 +2092,7 @@ pub fn wait_until_all_made() {
     tracing::info!(
         queued_at_its_start = waiting,
         predicted,
+        traversal,
         translated_mib = super::kept()[3] >> 20,
         ms = held_ms,
         skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),

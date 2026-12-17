@@ -336,6 +336,8 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
+                if arm and args.render_mode == "native" and args.real_frames:
+                    env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
                 if previous:
                     count = learn_stalls(previous, home/"cache"/f"d3dmetal-{version}"/"pipelines")

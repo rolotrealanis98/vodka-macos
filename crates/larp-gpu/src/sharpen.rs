@@ -1403,6 +1403,7 @@ mod tests {
                 Case { format: DXGI_FORMAT_R11G11B10_FLOAT, bpp: 4, hdr: true, tex_w: 24, tex_h: 24, width: 15, height: 9, strength: 0.9 },
                 // SDR RCAS parity when tile opt-in is requested.
                 Case { format: DXGI_FORMAT_R8G8B8A8_UNORM, bpp: 4, hdr: false, tex_w: 24, tex_h: 24, width: 13, height: 11, strength: 0.65 },
+                Case { format: DXGI_FORMAT_R16G16B16A16_FLOAT, bpp: 8, hdr: true, tex_w: 1920, tex_h: 1080, width: 1920, height: 1080, strength: 0.2 },
             ];
 
             let mut ran_hdr_f32 = false;
@@ -1572,6 +1573,33 @@ mod tests {
 
                 readback_ref.Unmap(0, None);
                 readback_tiled.Unmap(0, None);
+
+                // Optional synthetic screen only. Measure submission through fence
+                // after both outputs passed parity, excluding recording and readback.
+                if c.width == 1920 && std::env::var_os("VODKA_BENCH_RCAS").is_some() {
+                    for tiled in [false, true, true, false].into_iter().cycle().take(12) {
+                        alloc.Reset().unwrap();
+                        list.Reset(&alloc, if tiled { pso_b } else { pso_a }).unwrap();
+                        list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+                        list.SetComputeRootSignature(&pass.root);
+                        list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const params).cast(), 0);
+                        list.SetComputeRootDescriptorTable(1, gpu(0));
+                        list.ResourceBarrier(&[crate::host::transition(&dst_ref, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
+                        for _ in 0..32 {
+                            list.Dispatch(c.width.div_ceil(GROUP_DIM), c.height.div_ceil(GROUP_DIM), 1);
+                            list.ResourceBarrier(&[crate::host::uav_barrier_for(&dst_ref)]);
+                        }
+                        list.ResourceBarrier(&[crate::host::transition(&dst_ref, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                        list.Close().unwrap();
+                        let start = std::time::Instant::now();
+                        queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+                        fence_value += 1;
+                        queue.Signal(&fence, fence_value).unwrap();
+                        fence.SetEventOnCompletion(fence_value, event).unwrap();
+                        let _ = WaitForSingleObject(event, INFINITE);
+                        println!("RCAS tiled={tiled} us/dispatch={:.2}", start.elapsed().as_secs_f64() * 1e6 / 32.0);
+                    }
+                }
 
                 if let Some(messages) = &messages {
                     let mut errors = Vec::new();
