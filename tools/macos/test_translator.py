@@ -28,6 +28,20 @@ class Comparison(unittest.TestCase):
             target.start()
             self.addCleanup(target.stop)
 
+    def test_learn_only_drawn_slow_single_target_geometry(self):
+        log = self.root/"play-1.log"
+        hints = self.root/"macos-hitch-pipelines.txt"
+        hints.write_text("a"*32)
+        (self.root/"drawn-pipelines.txt").write_text("\n".join(x*32 for x in "abcd"))
+        def stall(key, ms, targets):
+            return (f'pipeline: stall on draw/dispatch \033[3mms\033[0m={ms} '
+                    f'kind="graphics_depth" rts={targets} key={key*32}\n')
+        log.write_text(stall("a", 520, 1) + stall("b", 100, 1)*2 + stall("c", 99, 1)*3
+                       + stall("d", 340, 6) + stall("e", 333, 1))
+        self.assertEqual(t.learn_stalls(log, self.root), 1)
+        self.assertEqual(t.learn_stalls(log, self.root), 0)
+        self.assertEqual(hints.read_text().splitlines(), ["a"*32, "b"*32])
+
     def test_separate_seed_and_reject_stale_or_repeated_runs(self):
         pair = self.root/"pair"
         a = t.pair_home(pair, "rosetta", {"binary":"same"}, self.data)
@@ -192,9 +206,22 @@ class Comparison(unittest.TestCase):
             self.assertEqual(ultra["LARP_UPSCALER_SCALE"], "0.77")
             self.assertEqual(ultra["LARP_FRAME_GENERATION"], "off")
             self.assertEqual(ultra["LARP_MACOS_DRAW_HISTORY"], env["LARP_MACOS_DRAW_HISTORY"])
+            t.main([*args, "--output", "1080p", "--render-mode", "900p", "--real-frames", "--learn-stalls"])
+            smooth = run.call_args.kwargs["env"]
+            self.assertEqual(smooth["LARP_UPSCALER_SCALE"], "0.83333333")
+            self.assertEqual(smooth["LARP_MACOS_CACHED_DRAWS"], "1")
+            self.assertEqual(smooth["LARP_MACOS_OVERLAP_PREWARM"], "extended")
+            self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--render-mode", "ultra-quality"])
 
+            run.reset_mock()
+            t.main(["crossarch", "--wine", "arm", "--prepare-only", "--real-frames"])
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][2], "prewarm")
+            self.assertEqual(run.call_args.kwargs["env"]["WINEPREFIX"], ultra["WINEPREFIX"])
+            self.assertNotIn("LARP_DATA_DIR", run.call_args.kwargs["env"])
+            self.assertTrue(run.call_args.kwargs["check"])
             run.reset_mock()
             args = ["crossarch", "--wine", "arm", "--output", "1080p", "--vsync", "--play", "--prewarm"]
             t.main(args)

@@ -52,6 +52,19 @@ sh -c '. tools/macos/env.sh; "$WINE" "$ROOT/target/macos/pad-probe.exe" 15' tool
 
 ### Prewarming and Rosetta diagnostics
 
+For the private CrossArch play prefix, close the game and use
+`./start-macos.sh --compare-runtime crossarch --output 1080p --real-frames --prepare-only`
+to do full shader preparation without launching. Use the same `LARP_MACOS_HOME`
+for play. This does not force the next session to preload the whole creation list.
+
+`--play --learn-stalls` enables cached draw recovery during selective loading.
+Before launch it reads the most recent local play log and appends hints for
+single-target depth-tested pipelines with a wait of at least 100 ms, only
+if their exact keys are already in the local draw history. The predictor
+still checks the shader family and state and uses its existing streaming
+budget. With `--output 1080p`, `--render-mode ultra-quality` requests
+1472×832 and `--render-mode 900p` requests 1600×896 after tile alignment.
+
 Close the game and run `sh ./start-macos.sh --prewarm` to compile and launch.
 The command uses the saved installation or the normal path picker. You can
 also pass a game path after `--prewarm`. The launcher runs

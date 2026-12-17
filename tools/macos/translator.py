@@ -13,10 +13,12 @@ import tempfile
 import time
 
 import setup
+from rates import plain_line
 
 ROOT = setup.ROOT
 HOME = setup.HOME
 PROFILE = "macdev"
+RENDER_SCALES = {**setup.RENDER_SCALES, "900p": "0.83333333"}  # 1600x896 on the 16-pixel grid
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
 CROSS = "crossarch"
 DLL = "libcrossarchitecture.dll"
@@ -135,6 +137,36 @@ def pair_home(pair, translator, manifest, data, history=None):
     return home
 
 
+def learn_stalls(log, pipelines):
+    """Feed the bounded variant predictor before the game's cache writer starts."""
+    drawn = pipelines/"drawn-pipelines.txt"
+    hints = pipelines/"macos-hitch-pipelines.txt"
+    if not drawn.is_file() or hints.is_symlink() or log.is_symlink():
+        return 0
+    # Require a single long wait, not the sum of concurrent recording threads.
+    # Only previously drawn single-target geometry can seed this predictor.
+    slow = set()
+    with log.open(errors="replace") as lines:
+        for line in lines:
+            if "stall on draw/dispatch" not in line:
+                continue
+            fields = dict(re.findall(r'\b(\w+)=("[^"]*"|\S+)', plain_line(line)))
+            key = fields.get("key", "")
+            if (fields.get("kind") == '"graphics_depth"' and fields.get("rts") == "1"
+                    and re.fullmatch(r"[1-9][0-9]{2,}", fields.get("ms", ""))
+                    and re.fullmatch(r"[0-9a-f]{32}", key)):
+                slow.add(key)
+    slow.intersection_update(drawn.read_text(errors="replace").splitlines())
+    previous = hints.read_bytes() if hints.exists() else b""
+    slow.difference_update(previous.decode(errors="replace").splitlines())
+    if slow:
+        with hints.open("ab") as f:
+            if previous and not previous.endswith(b"\n"):
+                f.write(b"\n")
+            f.write("".join(key + "\n" for key in sorted(slow)).encode())
+    return len(slow)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("translator", choices=("rosetta", CROSS))
@@ -142,8 +174,10 @@ def main(argv=None):
     parser.add_argument("--gptk", help="GPTK 4 beta 4 redist/lib or containing directory")
     parser.add_argument("--output", choices=tuple(setup.OUTPUT_SIZES), default="720p",
                         help="Series S output size (defaults to 1280x720 internal)")
-    parser.add_argument("--render-mode", choices=tuple(setup.RENDER_SCALES),
+    parser.add_argument("--render-mode", choices=tuple(RENDER_SCALES),
                         help="override the internal render scale for 1080p output")
+    parser.add_argument("--learn-stalls", action="store_true",
+                        help="prioritize slow material variants and recover cached draws during play startup")
     parser.add_argument("--vsync", action="store_true",
                         help="synchronize presentation and disable tearing instead of refresh pacing")
     parser.add_argument("--thread-qos", action="store_true",
@@ -157,10 +191,14 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check files only (default)")
     mode.add_argument("--probe", action="store_true", help="test translation and D3D12 without the game")
+    mode.add_argument("--prepare-only", action="store_true",
+                      help="fully prepare the private play cache without starting the game")
     mode.add_argument("--run", metavar="PAIR", help="launch one side of a named Series S comparison")
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
     args = parser.parse_args(argv)
+    if args.learn_stalls and (not args.play or args.prewarm):
+        parser.error("--learn-stalls requires selective --play without --prewarm")
     if args.render_mode and args.output != "1080p":
         parser.error("--render-mode requires --output 1080p")
     if args.prewarm and not (args.play or args.run):
@@ -201,7 +239,7 @@ def main(argv=None):
     lib = setup.gptk_path(toolkit, pe_arch)
     version = validate(args.translator, wine, lib)
     print(f"Requested {args.translator} with {wine} and D3DMetal {version} from {lib}", flush=True)
-    launch = bool(args.run or args.play)
+    launch = bool(args.run or args.play or args.prepare_only)
     if not args.probe and not launch:
         print("Files checked. Use --probe to verify the loaded translator without opening the game.")
         return
@@ -219,7 +257,7 @@ def main(argv=None):
         overrides.update(LARP_RESOLUTION=setup.OUTPUT_SIZES[args.output],
                          LARP_UPSCALER_SCALE=setup.SERIES_S_SCALES[args.output])
     if args.render_mode:
-        overrides["LARP_UPSCALER_SCALE"] = setup.RENDER_SCALES[args.render_mode]
+        overrides["LARP_UPSCALER_SCALE"] = RENDER_SCALES[args.render_mode]
     if args.vsync:
         overrides.update(LARP_VSYNC="1", LARP_NO_TEARING="1")
     if launch:
@@ -237,7 +275,7 @@ def main(argv=None):
                         version=version, shared=setup.digest(lib/"external/libd3dshared.dylib"),
                         d3dmetal=setup.digest(lib/"external/D3DMetal.framework/Versions/A/D3DMetal"),
                         fxc=setup.digest(fxc), settings={**SETTINGS, **overrides})
-        if args.play:
+        if args.play or args.prepare_only:
             home = base/".play"/args.translator
         else:
             pair = base/args.run
@@ -270,6 +308,10 @@ def main(argv=None):
     env["VODKA_COMPARE_BIN"] = str(private_bin)
     (home/"probe.txt").write_text(f"{wine}\n{lib}\n{evidence}")
     env["VODKA_FXC"] = str(fxc)
+    if args.prepare_only:
+        subprocess.run(["sh", "tools/macos/vodka.sh", "prewarm", str(game.parent)],
+                       env=env, cwd=ROOT, check=True)
+        return
     if args.play:
         # Only explicit play uses normal progress. Wine and caches stay private.
         data = HOME/"data"
@@ -292,6 +334,12 @@ def main(argv=None):
             print("Shader preparation finished. Starting with full pipeline preloading.", flush=True)
         else:
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
+            if args.learn_stalls:
+                env["LARP_MACOS_CACHED_DRAWS"] = "1"
+                previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
+                if previous:
+                    count = learn_stalls(previous, home/"cache"/f"d3dmetal-{version}"/"pipelines")
+                    print(f"Learned {count} new slow pipeline hints from {previous.name}", flush=True)
             env["LARP_MACOS_WARM_REQUEST"] = "Z:" + str(log.with_suffix(".warm")).replace("/", "\\")
     else:
         if args.prewarm and not (home/"prepared.ok").is_file():
