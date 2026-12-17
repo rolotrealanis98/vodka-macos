@@ -214,8 +214,25 @@ class Comparison(unittest.TestCase):
             run.side_effect = None
             run.reset_mock()
             paired = ["--output", "1080p", "--run", "native", "--prewarm"]
+            def create_data(cmd, **kwargs):
+                if cmd[2] == "prewarm-balanced":
+                    (Path(kwargs["env"]["LARP_MACOS_HOME"])/"data").mkdir(exist_ok=True)
+            run.side_effect = create_data
             t.main(["rosetta", "--real-frames", *paired])
             warm, launch = run.call_args_list
+            prepared = Path(launch.kwargs["env"]["LARP_MACOS_HOME"])
+            self.assertEqual((prepared/"data/save").read_bytes(), b"save")
+            self.assertTrue((prepared/"prepared.ok").is_file())
+            with self.assertRaisesRegex(ValueError, "Already recorded"):
+                t.main(["rosetta", "--real-frames", *paired])
+            # Simulate a stop after preparation, before the save copy.
+            (prepared/"game.log").unlink()
+            (prepared/"data/save").unlink()
+            run.reset_mock()
+            t.main(["rosetta", "--real-frames", *paired])
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0][2], "run")
+            self.assertEqual((prepared/"data/save").read_bytes(), b"save")
             self.assertEqual(warm.args[0][2], "prewarm-balanced")
             self.assertEqual(warm.kwargs["env"], launch.kwargs["env"])
             self.assertEqual(launch.kwargs["env"]["LARP_FRAME_GENERATION"], "off")

@@ -126,7 +126,11 @@ def pair_home(pair, translator, manifest, data, history=None):
     if json.loads((pair/"manifest.json").read_text()) != manifest:
         raise ValueError("Binary, game, GPTK or settings changed. Use a new comparison name.")
     home = pair/translator
-    if (home/"data").exists() or (home/"game.log").exists():
+    data_dir = home/"data"
+    # vodka.sh creates an empty data directory even for prepare-shaders.
+    # A completed preparation can resume, but never merge into a save.
+    empty = (data_dir.is_dir() and not data_dir.is_symlink() and not any(data_dir.iterdir()))
+    if (home/"game.log").exists() or (data_dir.exists() and not (history is not None and empty)):
         raise ValueError(f"Already recorded {home}. Use a new comparison name.")
     return home
 
@@ -284,7 +288,7 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             env["LARP_MACOS_WARM_REQUEST"] = "Z:" + str(log.with_suffix(".warm")).replace("/", "\\")
     else:
-        if args.prewarm:
+        if args.prewarm and not (home/"prepared.ok").is_file():
             # No driver cache from a previous probe or failed attempt may
             # advantage one side. Refuse to overwrite an existing cache.
             if (home/cache).exists():
@@ -294,6 +298,14 @@ def main(argv=None):
             with (home/"prepare.log").open("xb") as stream:
                 subprocess.run(["sh", "tools/macos/vodka.sh", "prewarm-balanced", str(game.parent)],
                                env=env, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, check=True)
+            (home/"prepared.ok").touch()
+        elif args.prewarm:
+            if not (home/cache).is_dir():
+                raise ValueError("Prepared cache missing. Use a new comparison name.")
+            print("Reusing completed pipeline preparation.", flush=True)
+        if args.prewarm and (home/"data").exists():
+            # rmdir fails closed if any file appeared during preparation.
+            (home/"data").rmdir()
         shutil.copytree(pair/"seed", home/"data")
         log = home/"game.log"
     print(f"Recording {args.translator} to {log}", flush=True)
