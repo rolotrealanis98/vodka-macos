@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+# A matching CDPATH makes cd print a second path into ROOT in env.sh.
+unset CDPATH
 root="$(cd "$(dirname "$0")" && pwd -P)"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
 if [ "$(uname -s)" != Darwin ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then

@@ -29,7 +29,9 @@ if [ "${1:-}" = run ]; then
         set -- run --console "$console" "$@"
     fi
 fi
-if [ "${1:-}" = prewarm ]; then
+if [ "${1:-}" = prewarm-balanced ]; then
+    set -- prepare-shaders --prepare-mode balanced "$2" "$LARP_CACHE_DIR\pipelines\created-shaders.bin"
+elif [ "${1:-}" = prewarm ]; then
     # Include containers captured in previous runs. The scanner deduplicates
     # these against the unpacked game and any packed SGD5 records.
     set -- prepare-shaders --pipelines "$2" "$LARP_CACHE_DIR\pipelines\created-shaders.bin"

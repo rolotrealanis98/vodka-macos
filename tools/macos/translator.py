@@ -102,7 +102,7 @@ exec "$WINE" "$1"
     return result.stdout
 
 
-def pair_home(pair, translator, manifest, data):
+def pair_home(pair, translator, manifest, data, history=None):
     # Keep the seed immutable even if gameplay autosaves in the first run.
     pair.parent.mkdir(parents=True, exist_ok=True)
     if not pair.exists():
@@ -112,6 +112,15 @@ def pair_home(pair, translator, manifest, data):
             new = Path(tmp)/"pair"
             new.mkdir()
             shutil.copytree(data, new/"seed")
+            if history is not None:
+                # Rebuild driver binaries separately. Only replay the same recorded
+                # shaders, pipeline descriptions and draw decisions on both hosts.
+                (new/"history").mkdir()
+                for name in ("created-shaders.bin", "created-pipelines.bin",
+                             "drawn-pipelines.txt", "quad-pipelines.txt"):
+                    src = history/name
+                    if src.is_file() and not src.is_symlink():
+                        shutil.copyfile(src, new/"history"/name)
             (new/"manifest.json").write_text(json.dumps(manifest, indent=2))
             new.rename(pair)
     if json.loads((pair/"manifest.json").read_text()) != manifest:
@@ -133,8 +142,10 @@ def main(argv=None):
                         help="synchronize presentation and disable tearing instead of refresh pacing")
     parser.add_argument("--thread-qos", action="store_true",
                         help="request MetalSharp Wine's user-initiated thread QoS for both sides of a pair")
+    parser.add_argument("--real-frames", action="store_true",
+                        help="disable interpolation and use the small performance panel")
     parser.add_argument("--prewarm", action="store_true",
-                        help="with --play, prepare all shaders first and preload all pipelines during startup")
+                        help="full preparation for play; balanced preparation from a shared snapshot for a pair")
     parser.add_argument("--draw-history", type=Path, metavar="DIR",
                         help="also queue exact pipeline keys from a prior pipelines directory during --play")
     mode = parser.add_mutually_exclusive_group()
@@ -144,8 +155,8 @@ def main(argv=None):
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
     args = parser.parse_args(argv)
-    if args.prewarm and not args.play:
-        parser.error("--prewarm requires --play")
+    if args.prewarm and not (args.play or args.run):
+        parser.error("--prewarm requires --play or --run")
     history = None
     if args.draw_history is not None:
         if not args.play:
@@ -192,6 +203,10 @@ def main(argv=None):
     # Use the same scheduling request on both sides of a comparison. Never
     # inherit WINE_THREAD_QOS or change Wine's regular launcher environment.
     overrides = {"WINE_THREAD_QOS": "1"} if args.thread_qos else {}
+    if args.real_frames:
+        overrides.update(LARP_FRAME_GENERATION="off", LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
+    if args.run and args.prewarm:
+        overrides.update(LARP_LAZY_PIPELINES="1", LARP_MACOS_OVERLAP_PREWARM="extended")
     if args.output != "720p":
         overrides.update(LARP_RESOLUTION=setup.OUTPUT_SIZES[args.output],
                          LARP_UPSCALER_SCALE=setup.SERIES_S_SCALES[args.output])
@@ -216,7 +231,9 @@ def main(argv=None):
             home = base/".play"/args.translator
         else:
             pair = base/args.run
-            home = pair_home(pair, args.translator, manifest, HOME/"data")
+            cache = Path("cache")/f"d3dmetal-{version}"/"pipelines"
+            home = pair_home(pair, args.translator, manifest, HOME/"data",
+                             HOME/cache if args.prewarm else None)
     else:
         home = base/".probes"/args.translator
 
@@ -267,6 +284,16 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             env["LARP_MACOS_WARM_REQUEST"] = "Z:" + str(log.with_suffix(".warm")).replace("/", "\\")
     else:
+        if args.prewarm:
+            # No driver cache from a previous probe or failed attempt may
+            # advantage one side. Refuse to overwrite an existing cache.
+            if (home/cache).exists():
+                raise ValueError("Comparison cache already exists. Use a new pair name.")
+            shutil.copytree(pair/"history", home/cache)
+            print("Preparing compute and previously drawn graphics pipelines.", flush=True)
+            with (home/"prepare.log").open("xb") as stream:
+                subprocess.run(["sh", "tools/macos/vodka.sh", "prewarm-balanced", str(game.parent)],
+                               env=env, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, check=True)
         shutil.copytree(pair/"seed", home/"data")
         log = home/"game.log"
     print(f"Recording {args.translator} to {log}", flush=True)

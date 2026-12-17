@@ -311,6 +311,23 @@ Both runs request MetalSharp Wine's user-initiated thread priority
 Each pair takes one snapshot of the saved game and uses separate prefixes and
 caches under `~/.cache/vodka-macos/translator-comparison/city1/`. Use a new
 name for each repeat. For a 1080p comparison, add `--output 1080p` to both runs.
+
+For a 720p internal / 1080p output comparison without generated frames, close
+the game before starting, then run one side at a time:
+
+```sh
+./start-macos.sh --compare-runtime crossarch --thread-qos --real-frames --output 1080p --prewarm --run native1
+./start-macos.sh --compare-runtime rosetta --thread-qos --real-frames --output 1080p --prewarm --run native1
+```
+
+With `--run`, `--prewarm` snapshots the regular profile's recorded shaders,
+pipeline descriptions and draw history once per pair. Each side builds its
+own driver cache with balanced preparation (compute and previously drawn
+graphics), then queues selective predictions while loading. An empty history
+cannot predict past draws. Check `prepare.log` and `game.log` under
+`~/.cache/vodka-macos/translator-comparison/native1/<runtime>/`. Use a fresh
+pair name after an interrupted preparation. `--play --prewarm` still requests
+full preparation.
 By default both sessions request windowed Series S, native 720p,
 F9, Metal 4, hardware RT, MetalFX 2x and muted audio. Confirm Player A if needed.
 Use the same route and camera movement and compare the same length of gameplay

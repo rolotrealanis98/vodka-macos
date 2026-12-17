@@ -211,9 +211,38 @@ class Comparison(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0][2], "prewarm")
 
-    def test_prewarm_requires_play(self):
+            run.side_effect = None
+            run.reset_mock()
+            paired = ["--output", "1080p", "--run", "native", "--prewarm"]
+            t.main(["rosetta", "--real-frames", *paired])
+            warm, launch = run.call_args_list
+            self.assertEqual(warm.args[0][2], "prewarm-balanced")
+            self.assertEqual(warm.kwargs["env"], launch.kwargs["env"])
+            self.assertEqual(launch.kwargs["env"]["LARP_FRAME_GENERATION"], "off")
+            self.assertEqual(launch.kwargs["env"]["LARP_LAZY_PIPELINES"], "1")
+            self.assertEqual(launch.kwargs["env"]["LARP_UPSCALER_SCALE"], "0.66666667")
+            with self.assertRaisesRegex(ValueError, "settings changed"):
+                t.main(["crossarch", "--wine", "arm", *paired])
+            t.main(["crossarch", "--wine", "arm", "--real-frames", *paired])
+            self.assertNotEqual(run.call_args.kwargs["env"]["WINEPREFIX"], launch.kwargs["env"]["WINEPREFIX"])
+
+    def test_pair_replays_frozen_history_without_driver_blobs(self):
+        history = self.root/"history"
+        history.mkdir()
+        (history/"drawn-pipelines.txt").write_text("original")
+        (history/"created-pipelines.bin").write_bytes(b"records")
+        (history/"driver.blob").touch()
+        pair = self.root/"pair"
+        t.pair_home(pair, "crossarch", {}, self.data, history)
+        (history/"drawn-pipelines.txt").write_text("changed")
+        t.pair_home(pair, "rosetta", {}, self.data, history)
+        self.assertEqual((pair/"history/drawn-pipelines.txt").read_text(), "original")
+        self.assertEqual((pair/"history/created-pipelines.bin").read_bytes(), b"records")
+        self.assertFalse((pair/"history/driver.blob").exists())
+
+    def test_prewarm_requires_launch(self):
         with patch("sys.stderr"), patch.object(t, "probe") as probe:
-            for mode in [["--check"], ["--run", "pair"], ["--probe"], []]:
+            for mode in [["--check"], ["--probe"], []]:
                 with self.assertRaises(SystemExit):
                     t.main(["crossarch", "--prewarm", *mode])
             probe.assert_not_called()
