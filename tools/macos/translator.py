@@ -184,6 +184,12 @@ def main(argv=None):
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
     parser.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
     parser.add_argument("--line-aa", action="store_true", help="smooth diagonal steps after MetalFX instead of sharpening")
+    parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
+    parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
+    parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp 16 classic pipeline caching")
+    parser.add_argument("--compact-hud", action="store_true", help="try the shared SDR HUD pass at 1440p")
+    parser.add_argument("--fsr4", choices=setup.FSR4_MODES)
+    parser.add_argument("--fsr4-src", type=Path, help="trusted fsr4-native-macos source checkout")
     parser.add_argument("--temporal-test", choices=("normal", "reverse"),
                         help="sample line stability with standard or reversed MetalFX jitter")
     parser.add_argument("--gpu-times", action="store_true", help="profile GPU passes during play (adds timestamp overhead)")
@@ -267,6 +273,18 @@ def main(argv=None):
     # Use the same scheduling request on both sides of a comparison. Never
     # inherit WINE_THREAD_QOS or change Wine's regular launcher environment.
     overrides = {"WINE_THREAD_QOS": "1"} if args.thread_qos else {}
+    if args.fence_probe:
+        overrides["LARP_MACOS_FENCE_PROBE"] = "1"
+    if args.barrier_after:
+        overrides["LARP_MACOS_BARRIER_AFTER"] = "1"
+    if args.pipeline_cache:
+        overrides["METALSHARP_PIPELINE_CACHE"] = "1"
+    if args.compact_hud:
+        overrides["LARP_MACOS_COMPOSITE"] = "compact"
+    if args.fsr4 and args.fsr4 != "off":
+        if not args.fsr4_src:
+            parser.error("--fsr4 requires --fsr4-src PATH")
+        overrides.update(VODKA_FSR4=args.fsr4, VODKA_FSR4_SRC=str(args.fsr4_src.expanduser().resolve()))
     if args.real_frames:
         overrides.update(LARP_FRAME_GENERATION="off", LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
     if args.run and args.prewarm:

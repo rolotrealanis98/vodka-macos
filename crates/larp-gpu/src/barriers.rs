@@ -870,6 +870,18 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
 const BARRIER_FLAG_DISCARD: u32 = 1;
 
 impl Texture {
+    // A layout cannot tell us the previous SyncAfter. Keep SyncBefore
+    // intact and scope only exact, single-purpose direct-list destinations.
+    fn scope_destination(&mut self) {
+        if self.sync[1] != SYNC_ALL || self.ordering_boundary() {
+            return;
+        }
+        let (sync, access) = resting_scope(self.layout[1], true);
+        if self.access[1] == access && matches!(sync, SYNC_COPY | SYNC_RENDER_TARGET | SYNC_RESOLVE) {
+            self.sync[1] = sync;
+        }
+    }
+
     fn discards_contents(&self) -> bool {
         self.flags & BARRIER_FLAG_DISCARD != 0 || self.layout.contains(&LAYOUT_UNDEFINED)
     }
@@ -1208,6 +1220,15 @@ impl Read {
             }
             for texture in &mut self.textures {
                 *texture = sanitize_compute_texture(texture);
+            }
+        } else {
+            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ENABLED.get_or_init(|| larp_core::host::on_macos()
+                && std::env::var("LARP_MACOS_BARRIER_AFTER").as_deref() == Ok("1"))
+            {
+                for texture in &mut self.textures {
+                    texture.scope_destination();
+                }
             }
         }
     }
@@ -2564,6 +2585,29 @@ mod tests {
             resource: std::ptr::null_mut(),
             sub: [mip, 1, slice, 1, 0, 1],
             flags: 0,
+        }
+    }
+
+    #[test]
+    fn destination_scope_preserves_order_and_ambiguous_transitions() {
+        let base = Texture {
+            sync: [SYNC_ALL; 2],
+            layout: [LAYOUT_SHADER_RESOURCE, LAYOUT_COPY_DEST],
+            access: [ACCESS_SHADER_RESOURCE, ACCESS_COPY_DEST],
+            ..transition(0, 0)
+        };
+        let mut copy = base;
+        copy.scope_destination();
+        assert_eq!(copy.sync, [SYNC_ALL, SYNC_COPY]);
+        for mut t in [
+            Texture { flags: BARRIER_FLAG_DISCARD, ..base },
+            Texture { sync: [SYNC_SPLIT, SYNC_ALL], ..base },
+            Texture { access: [ACCESS_SHADER_RESOURCE, ACCESS_COMMON], ..base },
+            Texture { layout: [LAYOUT_SHADER_RESOURCE, 25], ..base },
+        ] {
+            let original = t.sync;
+            t.scope_destination();
+            assert_eq!(t.sync, original);
         }
     }
 

@@ -162,4 +162,11 @@ for arg do
     esac
     set -- "$@" "$arg"
 done
+if [ "${1:-}" = run ] && [ "${VODKA_FSR4:-off}" != off ]; then
+    [ "$D3DM_ENABLE_METALFX" = 1 ] || { echo "FSR 4 requires MetalFX support" >&2; exit 1; }
+    exec /usr/bin/python3 -B "$ROOT/tools/macos/fsr4.py" \
+        --mode "$VODKA_FSR4" --gptk "$WINE_LIB" --home "$LARP_MACOS_HOME" \
+        --resolution "$LARP_RESOLUTION" --cx-root "${CX_ROOT:-}" \
+        --source "${VODKA_FSR4_SRC:-}" -- "$WINE" "$bin/vodka.exe" "$@"
+fi
 exec "$WINE" "$bin/vodka.exe" "$@"

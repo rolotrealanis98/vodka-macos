@@ -174,19 +174,41 @@ pub(super) fn wait(event: HANDLE, what: &str, target: Target<'_>, on_slow: impl 
     let mac_watchdog = mode == Mode::Watchdog && larp_core::host::on_macos();
     let mut elapsed = Duration::ZERO;
     let mut next_report = Duration::from_secs(1);
+    let probe = || {
+        let (fence, value) = match target {
+            Target::Direct(fence, value) => (fence, value),
+            Target::Relay(fences, queue, value) => (&fences[queue], value),
+        };
+        // SAFETY: the caller retains this fence until we return.
+        progress(unsafe { fence.GetCompletedValue() }, value)
+    };
+    static FAST: OnceLock<bool> = OnceLock::new();
+    if mac_watchdog && *FAST.get_or_init(|| std::env::var("LARP_MACOS_FENCE_PROBE").as_deref() == Ok("1")) {
+        // Check once before entering the kernel wait, then spin-yield briefly
+        // (~150 us) so fences that are already done or finish right away avoid
+        // a 1-1.5 ms Wine WaitForSingleObject timer slack when D3DMetal drops
+        // SetEventOnCompletion wakes.
+        const SPIN_BUDGET: Duration = Duration::from_micros(150);
+        loop {
+            match probe() {
+                Progress::Ready => return,
+                Progress::Removed => {
+                    super::fail(format_args!("device removed while waiting for {what}"));
+                }
+                Progress::Pending => {}
+            }
+            if start.elapsed() >= SPIN_BUDGET {
+                break;
+            }
+            std::thread::yield_now();
+        }
+    }
     loop {
         let slice = slice_ms(mode, mac_watchdog, elapsed);
-        let (state, signalled) = wait_slice(event, slice, mac_watchdog, || {
-            let (fence, value) = match target {
-                Target::Direct(fence, value) => (fence, value),
-                Target::Relay(fences, queue, value) => (&fences[queue], value),
-            };
-            // SAFETY: the caller retains this fence until we return.
-            progress(unsafe { fence.GetCompletedValue() }, value)
-        })
-        .unwrap_or_else(|code| {
-            super::fail(format_args!("card wait for {what} failed ({code:#x})"))
-        });
+        let (state, signalled) = wait_slice(event, slice, mac_watchdog, probe)
+            .unwrap_or_else(|code| {
+                super::fail(format_args!("card wait for {what} failed ({code:#x})"))
+            });
         if state == Progress::Removed {
             super::fail(format_args!("device removed while waiting for {what}"));
         }
