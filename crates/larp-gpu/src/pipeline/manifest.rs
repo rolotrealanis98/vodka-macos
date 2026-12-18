@@ -190,6 +190,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_BARRIER_MERGE",
     "LARP_TRANSITION_RUNS",
     "LARP_COALESCE_LIST_BARRIERS",
+    "LARP_COALESCE_MIXED_BARRIERS",
     "LARP_STRIPED_SWEEP",
     "LARP_UPLOAD_TAILS",
     "LARP_SHED_DXIL",
@@ -908,7 +909,7 @@ mod tests {
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
             "LARP_MVFG_SDR_RESOLVE", "LARP_MVFG_DEPTH_TILE",
             "LARP_FRAME_RATE", "LARP_MEM_LOG", "LARP_LOG_FILE",
-            "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
+            "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS", "LARP_COALESCE_MIXED_BARRIERS",
             "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
