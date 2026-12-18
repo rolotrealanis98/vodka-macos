@@ -182,6 +182,7 @@ def main(argv=None):
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
                         help="select the internal render scale for 1080p or 1440p output")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
+    parser.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
     parser.add_argument("--gpu-times", action="store_true", help="profile GPU passes during play (adds timestamp overhead)")
     parser.add_argument("--learn-stalls", action="store_true",
                         help="prioritize slow material variants and recover cached draws during play startup")
@@ -271,6 +272,8 @@ def main(argv=None):
     if args.no_effects:
         overrides.update(LARP_DEPTH_OF_FIELD="off", LARP_VIGNETTE="off", LARP_AIM_VIGNETTE="off",
                          LARP_DARK_EDGES="off", LARP_HEAT_HAZE="off", LARP_SHARPENING="0")
+    if args.soft_textures:
+        overrides["LARP_MIP_BIAS"] = "0.5"
     if args.render_mode == "1080p":
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
     if args.render_mode in ("960p", "1080p"):

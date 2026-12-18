@@ -99,6 +99,11 @@ Add `--real-frames` for the matching interpolation-off control.
 vignette, dark edges and heat haze for this launch. Use the same flag
 for `--prepare-only`; the effects change shader translation.
 
+Add `--soft-textures` to either 1440p launch to try a +0.5 mip bias on
+filtered textures. Compare distant road markings against the same view
+without the flag. This can soften texture detail but does not smooth geometry
+edges. Look for `LARP_MIP_BIAS` in the play log to confirm sampler changes.
+
 For a short GPU profile add `--gpu-times --real-frames` to the play command.
 Inspect `gpu-times-*.log` for `LARP_CARD_TIMES` reports. Queue times overlap;
 check for missing marks and zero timestamp counts before ranking passes.
