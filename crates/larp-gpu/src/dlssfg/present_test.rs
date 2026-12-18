@@ -18,7 +18,8 @@ fn only_sample_exact_shader_readable_hud() {
     assert_eq!(hud_sample_format(size, &plane, rgba), Some(rgba));
     let float = windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32G32B32A32_FLOAT;
     assert_eq!(hud_sample_format([1920, 1080], &plane, rgba), Some(float));
-    assert!(hud_sample_format([2560, 1440], &plane, rgba).is_none());
+    assert_eq!(hud_sample_format([2560, 1440], &plane, rgba), Some(float));
+    assert!(hud_sample_format([3840, 2160], &plane, rgba).is_none());
     assert!(hud_sample_format(size, &plane, DXGI_FORMAT::default()).is_none());
     plane.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
     assert!(hud_sample_format(size, &plane, rgba).is_none());
@@ -151,6 +152,8 @@ fn compare_saved_hud_with_4k_copy() {
     compare_pair([1280, 720], true, true);
     compare_pair([1920, 1080], true, true);
     compare_pair([1920, 1080], true, false);
+    compare_pair([2560, 1440], true, true);
+    compare_pair([2560, 1440], true, false);
 }
 
 fn compare_pair([width, height]: [u32; 2], compact: bool, full_pattern: bool) {

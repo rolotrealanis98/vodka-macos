@@ -1649,7 +1649,9 @@ fn hud_sample_format(size: [u32; 2], hud: &D3D12_RESOURCE_DESC, viewed: DXGI_FOR
     }
     match size {
         [1280, 720] => Some(DXGI_FORMAT_R8G8B8A8_UNORM),
-        [1920, 1080] => Some(DXGI_FORMAT_R32G32B32A32_FLOAT),
+        // At 3:2, retain the fractional sample too. This costs extra storage
+        // at 1440p, so only the explicit compact mode requests the pass.
+        [1920, 1080] | [2560, 1440] => Some(DXGI_FORMAT_R32G32B32A32_FLOAT),
         _ => None,
     }
 }
