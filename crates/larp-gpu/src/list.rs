@@ -364,13 +364,49 @@ fn fresh_list(compute: bool) -> Option<crate::host::HostList> {
     }
 }
 
-/// A closed host list on no allocator, for a title list whose host side a
-/// submission takes: the title's next call on its list is a reset, which
-/// opens it on the thread that records ([`reset`]). Of the type asked for
-/// (`compute`, as the one it replaces); one that has run, or a new one.
+/// Closed, on no allocator. A reset opens it on the recording thread;
+/// a repeat submission uses it only to carry setup synchronization.
 fn spare_list(compute: bool) -> Option<crate::host::HostList> {
     idle_list(compute)
         .or_else(|| crate::host::host().and_then(|h| h.new_closed_list_for(compute).ok()))
+}
+
+/// The asynchronous path owns the recording until its flight retires.
+/// Don't reserve an idle host for a shell that may never record again.
+/// Synchronous execution can inspect the shell directly, so it still gets
+/// the old replacement on a detach at a queue wait.
+fn take_for_submission<T>(
+    host: &mut Option<T>,
+    taken: bool,
+    late: bool,
+    spare: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if !late {
+        return host.replace(spare()?);
+    }
+    if taken { spare() } else { host.take() }
+}
+
+fn take_host(list: &mut List) -> Option<crate::host::HostList> {
+    let taken = list.taken.load(std::sync::atomic::Ordering::Relaxed);
+    let kind = list.kind;
+    take_for_submission(&mut list.host, taken, crate::host::late(), || spare_list(compute_for(kind)))
+}
+
+#[test]
+fn detach_defers_the_spare_until_repeat_and_preserves_synchronous_replacement() {
+    let mut host = Some(1);
+    assert_eq!(take_for_submission(&mut host, false, true, || panic!("eager spare")), Some(1));
+    assert_eq!(host, None);
+    assert_eq!(take_for_submission(&mut host, true, true, || None), None);
+    assert_eq!(take_for_submission(&mut host, true, true, || Some(2)), Some(2));
+    assert_eq!(host, None);
+    assert_eq!(take_for_submission(&mut host, false, true, || panic!("missing recording")), None);
+    host = Some(3);
+    assert_eq!(take_for_submission(&mut host, false, false, || None), None);
+    assert_eq!(host, Some(3));
+    assert_eq!(take_for_submission(&mut host, false, false, || Some(4)), Some(3));
+    assert_eq!(host, Some(4));
 }
 
 /// The host sides of lists whose submission has run (submissions are
@@ -627,8 +663,8 @@ pub(crate) fn cut_list(this: This) -> bool {
 pub(crate) type Parts = Vec<(Vec<ValueWait>, Vec<Detached>, Vec<usize>)>;
 
 /// Takes the host sides of the submitted `lists`, part by part ([`cut`]),
-/// and leaves each list a closed host list for its next reset, as
-/// [`detach`] does. What comes back is in the order the queue runs it: a
+/// leaving a shell until reset or repeat, as [`detach`] does.
+/// What comes back is in the order the queue runs it: a
 /// new entry starts at every part that has waits; host lists without
 /// waits join the entry before them. The list's upload memory and draw
 /// state (its dynamic descriptor slots) go with its last part, which runs
@@ -663,14 +699,7 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
         // SAFETY: one of our lists, closed and submitted: nothing records
         // into it until the title resets it.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
-        let compute = list
-            .host
-            .as_ref()
-            .map_or_else(|| compute_for(list.kind), |host| host.compute);
-        let Some(fresh) = spare_list(compute) else {
-            continue;
-        };
-        let Some(host) = list.host.replace(fresh) else {
+        let Some(host) = take_host(list) else {
             continue;
         };
         taking(list, list.earlier.first().map_or(&host, |part| &part.host));
@@ -741,8 +770,7 @@ fn taking(list: &List, host: &crate::host::HostList) {
 }
 
 /// Takes the host sides of submitted lists without waits for memory values
-/// (each once, however often the submission names it) and leaves each list
-/// a closed host list for its next reset ([`spare_list`]): what was taken,
+/// (each once, however often the submission names it): what was taken,
 /// and which of them run in what order. A list cut at its bottom-of-pipe
 /// writes ([`end_at_write`]) gives its parts in order, its upload memory and
 /// draw state going with the last.
@@ -762,14 +790,7 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
         // SAFETY: one of our lists, closed and submitted: nothing records
         // into it until the title resets it.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
-        let compute = list
-            .host
-            .as_ref()
-            .map_or_else(|| compute_for(list.kind), |host| host.compute);
-        let Some(fresh) = spare_list(compute) else {
-            continue;
-        };
-        let Some(host) = list.host.replace(fresh) else {
+        let Some(host) = take_host(list) else {
             continue;
         };
         taking(list, list.earlier.first().map_or(&host, |part| &part.host));
@@ -878,8 +899,7 @@ enum Made {
     Title,
     /// A title's whose calls are written down ([`thin`]): no host list.
     Front,
-    /// Ours, that a written-down recording is made on ([`thin`]): a host
-    /// list closed, opened by the recording's first call (a reset).
+    /// Translator shell. Its first command (RESET) acquires the host.
     Back,
 }
 
@@ -912,8 +932,7 @@ fn boxed(kind: u32, pipeline: This, made: Made) -> Box<List> {
                     None
                 }
             }),
-            Made::Front => None,
-            Made::Back => spare_list(compute_for(kind)),
+            Made::Front | Made::Back => None,
         },
         state: {
             let mut state = crate::draw::State::default();
@@ -978,6 +997,12 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         // SAFETY: the title passes one of our lists, and neither records
         // into it nor submits it during its reset.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+        if list.host.is_none() {
+            list.host = spare_list(compute_for(list.kind));
+            if list.host.is_none() && crate::host::host().is_some() {
+                return object::E_OUTOFMEMORY;
+            }
+        }
         list.earlier.clear();
         list.gate.clear();
         list.taken.store(false, std::sync::atomic::Ordering::Relaxed);

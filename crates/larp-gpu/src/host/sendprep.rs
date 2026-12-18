@@ -360,6 +360,11 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
     }
     let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
+    // A repeated setup list gets its sync placeholder only at detach.
+    // Never split using a zero count for a list that will emit one host.
+    if hosts.iter().any(Vec::is_empty) {
+        return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
+    }
     let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
     let (written, by_copy) = {
         let line = super::line();

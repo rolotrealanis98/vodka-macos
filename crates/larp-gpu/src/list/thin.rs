@@ -1327,7 +1327,8 @@ fn back_list(kind: u32) -> This {
         let at = backs.iter().rposition(|&back| {
             // SAFETY: a list of ours nobody uses.
             let host = unsafe { &(*(back as *const List)).host };
-            host.as_ref().is_some_and(|host| host.compute == compute)
+            // A detached shell acquires the right queue type at RESET.
+            host.as_ref().is_none_or(|host| host.compute == compute)
         });
         at.map(|at| backs.swap_remove(at))
     };
@@ -2441,7 +2442,12 @@ fn translate_inner<const TIME: bool>(
             RESET => {
                 // (Only whether there is an allocator is looked at.)
                 let allocator: This = std::ptr::NonNull::<u64>::dangling().as_ptr().cast_const().cast();
-                super::reset(list, allocator, w[0] as This);
+                // A deferred RESET has no caller left to observe a failure.
+                // Never translate the remaining commands into a hostless shell.
+                let result = super::reset(list, allocator, w[0] as This);
+                if result < 0 {
+                    crate::host::fail(format_args!("deferred command list reset failed ({result:#x})"));
+                }
             }
             CLOSE => {
                 super::close(list);
