@@ -1,0 +1,248 @@
+import SwiftUI
+import AppKit
+
+struct Launcher: View {
+    @ObservedObject var session: Session
+    private var config: Configuration { session.config }
+    let muted = Color(rgb:0xbfb9ce)
+
+    var body: some View {
+        HStack(spacing:0) {
+            Poster().frame(width:362)
+            VStack(alignment:.leading,spacing:18) {
+                HStack {
+                    Text("Launch profile").font(.title2.bold())
+                    Spacer()
+                    Button("Save as…") { session.saveProfile() }
+                        .buttonStyle(.plain).foregroundStyle(coral).disabled(session.busy)
+                    Divider().frame(height:14)
+                    Button("Reset to Drive") { session.config = Configuration() }
+                        .buttonStyle(.plain).foregroundStyle(coral).disabled(session.busy)
+                }
+                Menu {
+                    if !session.saved.isEmpty {
+                        Section("My profiles") {
+                            ForEach(session.saved.keys.sorted(),id:\.self) { name in
+                                Button(name) { if let saved = session.saved[name] { session.config = saved } }
+                            }
+                        }
+                        Menu("Remove profile") {
+                            ForEach(session.saved.keys.sorted(),id:\.self) { name in
+                                Button(name) { session.removeProfile(name) }
+                            }
+                        }
+                        Divider()
+                    }
+                    ForEach(1...15,id:\.self) { i in
+                        Button {
+                            session.config = Configuration(i)
+                        } label: {
+                            let text = "\(i)   \(names[i-1])"
+                            if config.preset == i { Label(text,systemImage:"checkmark") }
+                            else { Text(text) }
+                        }
+                        if [3,4,8,10,13].contains(i) { Divider() }
+                    }
+                } label: {
+                    HStack(spacing:14) {
+                        Image(systemName:"steeringwheel").font(.system(size:25)).foregroundStyle(coral)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(session.currentName ?? config.title).font(.headline).lineLimit(1)
+                            Text(config.summary).foregroundStyle(muted)
+                        }
+                        Spacer()
+                        Image(systemName:"chevron.up.chevron.down")
+                    }.padding(15).background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).disabled(session.busy)
+                Picker("Settings",selection:$session.tab) {
+                    ForEach(["Graphics","Tuning","Tools"],id:\.self) { Text($0) }
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.large).tint(Color(rgb:0xab4162))
+                Group {
+                    switch session.tab {
+                    case "Graphics": graphics
+                    case "Tuning": tuning
+                    default: tools
+                    }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                if session.failed {
+                    Button { NSWorkspace.shared.open(files.fileExists(atPath:logFile.path) ? logFile : profile) } label: {
+                        Label(session.status,systemImage:"exclamationmark.triangle").lineLimit(2)
+                    }.buttonStyle(.plain).foregroundStyle(coral)
+                } else {
+                    Label(session.status.isEmpty ? "Offline   ·   Hardware RT   ·   30 FPS cap" : session.status,
+                          systemImage:session.status.isEmpty ? "network.slash" : "info.circle")
+                        .foregroundStyle(muted)
+                }
+                Button { session.run("--play") } label: {
+                    HStack {
+                        if session.busy { ProgressView().controlSize(.small) }
+                        else { Image(systemName:"play.fill") }
+                        Text(session.busy ? "Session active" : "Play")
+                    }.font(.system(size:19,weight:.bold)).foregroundStyle(ink)
+                        .frame(maxWidth:.infinity,minHeight:55)
+                        .background(LinearGradient(colors:[Color(rgb:0xffbd85),coral,Color(rgb:0xff82a4)],
+                                                   startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(session.busy)
+            }.padding(30).padding(.top,12)
+        }.background(Color(rgb:0x191726)).foregroundStyle(.white).tint(coral)
+            .environment(\.colorScheme,.dark)
+    }
+
+    var graphics: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack { Text("Upscaling"); Spacer(); Picker("Upscaling",selection:$session.config.output) {
+                ForEach(Configuration.outputs,id:\.self) { Text($0) }
+            }.labelsHidden().pickerStyle(.menu) }
+            Text(config.native ? "1920 × 1080 native" : "1920 × 1080  →  2560 × 1440")
+                .font(.callout.monospacedDigit()).foregroundStyle(muted)
+            Divider()
+            setting("MetalFX frame generation · 2×",Binding(get:{ config.generated },set:{session.config.frames = $0}))
+                .disabled(config.native || config.diagnostics != "Off")
+            setting("Softer textures",$session.config.soft)
+            setting("Directional line smoothing",$session.config.lines).disabled(config.native)
+            setting("Vertical sync",$session.config.vsync)
+        }.toggleStyle(.switch).disabled(session.busy)
+            .onChange(of:config.output) {
+                if config.native {
+                    session.config.frames = false; session.config.lines = false
+                    session.config.diagnostics = "Off"
+                }
+            }
+    }
+
+    var tuning: some View {
+        VStack(alignment:.leading,spacing:12) {
+            setting("Persistent pipeline cache",$session.config.cache)
+            setting("Early GPU fence probe",$session.config.fence)
+            setting("Narrow destination barriers",$session.config.barrier)
+            setting("Reuse HUD across frames",Binding(get:{config.generated && config.hud},set:{session.config.hud = $0})).disabled(!config.generated)
+            Divider()
+            HStack { Text("Diagnostics"); Spacer(); Picker("Diagnostics",selection:$session.config.diagnostics) {
+                ForEach(Configuration.modes,id:\.self) { Text($0) }
+            }.labelsHidden().disabled(config.native) }
+            Text("Diagnostics use real frames only. Test one change at a time for a fair comparison.")
+                .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+        }.toggleStyle(.switch).disabled(session.busy)
+    }
+
+    func setting(_ label:String,_ value:Binding<Bool>) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Toggle(label,isOn:value).labelsHidden().accessibilityLabel(label)
+        }
+    }
+
+    var tools: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("MetalSharp Wine 16   ·   GPTK 4.0b4").foregroundStyle(muted)
+            HStack {
+                Button("Test runtime") { session.run("--probe") }
+                Button("Prepare shaders") { session.run("--prepare-only") }
+            }.controlSize(.large).disabled(session.busy)
+            Divider()
+            link("Saved games","folder",profile.appendingPathComponent("data"))
+            link("Session logs","chart.xyaxis.line",playHome)
+            link("Launcher log","doc.text",logFile)
+            link("Rollback backups","clock.arrow.circlepath",profile.appendingPathComponent("replay-01"))
+        }
+    }
+
+    func link(_ title:String,_ symbol:String,_ url:URL) -> some View {
+        Button {
+            if !NSWorkspace.shared.open(url) {
+                session.failed = true; session.status = "Could not open \(title.lowercased())."
+            }
+        } label: {
+            HStack { Label(title,systemImage:symbol); Spacer(); Image(systemName:"arrow.up.right") }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!files.fileExists(atPath:url.path))
+    }
+}
+
+@main @MainActor
+final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let session = Session()
+    var window: NSWindow!
+
+    static func render<V: View>(_ view:V, to path:String) throws {
+        let renderer = ImageRenderer(content:view)
+        guard let image = renderer.cgImage,
+              let data = NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])
+        else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to:URL(fileURLWithPath:path))
+    }
+
+    static func main() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let args = CommandLine.arguments
+        if args.count == 3 && args[1] == "--icon" {
+            try render(Icon(),to:args[2]); return
+        }
+        if args.count == 3 && args[1] == "--preview" {
+            let model = Session(preview:true)
+            for tab in ["Graphics","Tuning","Tools"] {
+                model.tab = tab
+                let width:CGFloat = tab == "Graphics" ? 830 : 800
+                let height:CGFloat = tab == "Graphics" ? 620 : 600
+                let view = NSHostingView(rootView:Launcher(session:model).frame(width:width,height:height))
+                view.appearance = NSAppearance(named:.darkAqua)
+                view.frame = NSRect(x:0,y:0,width:width,height:height)
+                view.layoutSubtreeIfNeeded()
+                let rep = view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+                view.cacheDisplay(in:view.bounds,to:rep)
+                try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:args[2]+tab+".png"))
+            }
+            return
+        }
+        if args.last == "--verify" {
+            for n in 1...15 {
+                let config = Configuration(n)
+                precondition(config.preset == n)
+                let args = config.arguments("--play")
+                precondition(args.suffix(2) == ["--play","--learn-stalls"])
+                let p = command(config.arguments("--check"))
+                try p.run(); p.waitUntilExit()
+                guard p.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
+            }
+            return
+        }
+        if args.last == "--verify-runtime" {
+            let model = Session(preview:true)
+            model.run("--probe")
+            while model.busy { RunLoop.main.run(until:Date().addingTimeInterval(0.1)) }
+            print(model.status)
+            if model.failed { exit(1) }
+            return
+        }
+        let delegate = DriveApp()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:830,height:620),
+                          styleMask:[.titled,.closable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window.title = "VODKA"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named:.darkAqua)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.isMovableByWindowBackground = true
+        window.contentView = NSHostingView(rootView:Launcher(session:session).frame(width:830,height:620).ignoresSafeArea())
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+    func windowShouldClose(_ sender:NSWindow) -> Bool { !session.busy }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { !session.busy }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil); return true
+    }
+    func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        if session.busy { window.makeKeyAndOrderFront(nil); return .terminateCancel }
+        return .terminateNow
+    }
+}

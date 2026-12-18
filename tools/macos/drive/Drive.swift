@@ -1,0 +1,173 @@
+import SwiftUI
+import AppKit
+
+let files = FileManager.default
+let home = files.homeDirectoryForCurrentUser
+let root = home.appendingPathComponent("Documents/GitHub/personal/vodka-macos-rolo")
+let profile = home.appendingPathComponent(".cache/vodka-macos/profiles/crossarch-ultra")
+let playHome = profile.appendingPathComponent("translator-comparison/.play/crossarch")
+let wine = root.appendingPathComponent("target/macos/wine16/MetalSharp-Wine.app")
+let fsr = root.appendingPathComponent("target/macos/fsr4-2f65640")
+let logFile = profile.appendingPathComponent("drive-launcher.log")
+let lock = profile.appendingPathComponent("launch.lock")
+let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
+             "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
+             "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
+             "Shared HUD", "FSR 4 · 2×", "FSR 4"]
+
+struct Configuration: Codable, Equatable {
+    var output = "MetalFX"
+    var frames = true, soft = true, lines = true, cache = true
+    var vsync = false, fence = false, barrier = false, hud = false
+    var diagnostics = "Off"
+    static let outputs = ["Native", "MetalFX", "FSR 4"]
+    static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
+
+    init(_ number: Int = 8) {
+        output = number == 1 ? "Native" : number >= 14 ? "FSR 4" : "MetalFX"
+        frames = [3,6,8,11,12,13,14].contains(number)
+        soft = number >= 5
+        lines = [7,8,11,12,13,14,15].contains(number)
+        fence = number == 11
+        barrier = number == 12
+        hud = number == 13
+        diagnostics = [4:"GPU timing", 9:"Normal jitter", 10:"Reversed jitter"][number] ?? "Off"
+    }
+
+    var preset: Int? { (1...15).first { self == Configuration($0) } }
+    var title: String { preset.map { names[$0-1] } ?? "Custom" }
+    var native: Bool { output == "Native" }
+    var generated: Bool { !native && frames && diagnostics == "Off" }
+    var summary: String {
+        "\(native ? "1080p" : "1440p")  ·  \(output)  ·  \(generated ? "2× frames" : "Real frames")"
+    }
+    func arguments(_ action: String) -> [String] {
+        var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
+                 "--output",native ? "1080p" : "1440p","--render-mode",native ? "native" : "1080p"]
+        if cache { a.append("--pipeline-cache") }
+        if !generated { a.append("--real-frames") }
+        if soft { a.append("--soft-textures") }
+        if lines && !native { a.append("--line-aa") }
+        if vsync { a.append("--vsync") }
+        if fence { a.append("--fence-probe") }
+        if barrier { a.append("--barrier-after") }
+        if hud && generated { a.append("--compact-hud") }
+        if output == "FSR 4" { a += ["--fsr4","full-rg","--fsr4-src",fsr.path] }
+        if !native && ["--play","--check"].contains(action) {
+            if diagnostics == "GPU timing" { a.append("--gpu-times") }
+            if diagnostics.hasSuffix("jitter") {
+                a += ["--temporal-test", diagnostics == "Normal jitter" ? "normal" : "reverse"]
+            }
+        }
+        return a + (action == "--play" ? [action,"--learn-stalls"] : [action])
+    }
+}
+
+func command(_ args: [String]) -> Process {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+    p.currentDirectoryURL = root
+    p.arguments = ["-p", #"(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(deny network-inbound (local ip "*:*"))"#,
+                   root.appendingPathComponent("start-macos.sh").path] + args
+    p.environment = ["PATH":"/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                     "HOME":home.path,"USER":NSUserName(),"TMPDIR":NSTemporaryDirectory(),
+                     "LANG":"en_US.UTF-8","CARGO_NET_OFFLINE":"true","LARP_MACOS_HOME":profile.path]
+    return p
+}
+
+func gameRunning() throws -> Bool {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    p.arguments = ["-ix","winmac.exe|vodka.exe"]
+    p.standardOutput = FileHandle.nullDevice
+    try p.run()
+    p.waitUntilExit()
+    return p.terminationStatus != 1
+}
+
+@MainActor final class Session: ObservableObject {
+    @Published var config: Configuration {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(config), forKey: "drive") }
+    }
+    @Published var busy = false
+    @Published var tab = "Graphics"
+    @Published var saved: [String:Configuration] = {
+        guard let data = UserDefaults.standard.data(forKey:"profiles") else { return [:] }
+        return (try? JSONDecoder().decode([String:Configuration].self,from:data)) ?? [:]
+    }() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey:"profiles") }
+    }
+    var currentName: String? { saved.keys.sorted().first { saved[$0] == config } }
+    func saveProfile() {
+        let alert = NSAlert()
+        alert.messageText = "Save a custom profile"
+        alert.informativeText = config.summary
+        let field = NSTextField(frame:NSRect(x:0,y:0,width:270,height:25))
+        field.placeholderString = "Profile name"
+        alert.accessoryView = field
+        alert.addButton(withTitle:"Save")
+        alert.addButton(withTitle:"Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard (1...32).contains(name.count), !names.contains(name), saved[name] == nil else {
+            let error = NSAlert()
+            error.messageText = "Choose an unused name of 1–32 characters."
+            error.runModal()
+            return
+        }
+        saved[name] = config
+    }
+    func removeProfile(_ name:String) {
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(name)” from your profiles?"
+        alert.addButton(withTitle:"Remove")
+        alert.addButton(withTitle:"Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { saved.removeValue(forKey:name) }
+    }
+    @Published var status = ""
+    @Published var failed = false
+    init(preview: Bool = false) {
+        if !preview, let data = UserDefaults.standard.data(forKey: "drive"),
+           let saved = try? JSONDecoder().decode(Configuration.self, from: data),
+           Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
+            config = saved
+        } else { config = Configuration() }
+    }
+    func run(_ action: String) {
+        guard !busy else { return }
+        failed = false
+        var acquired = false
+        do {
+            guard try !gameRunning(), !files.fileExists(atPath: lock.path) else {
+                failed = true; status = "Another launch is active. Close the game first."; return
+            }
+            if config.output == "FSR 4" && !files.fileExists(atPath: fsr.appendingPathComponent("tools/native/build_runtime.py").path) {
+                failed = true; status = "FSR 4 source missing. Select MetalFX."; return
+            }
+            try files.createDirectory(at: lock, withIntermediateDirectories: false)
+            acquired = true
+            try Data().write(to: logFile, options: .atomic)
+            let handle = try FileHandle(forWritingTo: logFile)
+            let p = command(config.arguments(action))
+            p.standardOutput = handle
+            p.standardError = handle
+            p.terminationHandler = { process in
+                let success = process.terminationStatus == 0
+                try? handle.close()
+                try? files.removeItem(at: lock)
+                Task { @MainActor in
+                    self.busy = false
+                    self.failed = !success
+                    self.status = success ? (action == "--play" ? "Session finished" : action == "--probe" ? "Runtime checks passed" : "Shader preparation finished") : "Launch failed. Open the launcher log for details."
+                }
+            }
+            busy = true
+            status = action == "--play" ? "Starting or playing" : action == "--probe" ? "Checking runtime…" : "Preparing shaders…"
+            try p.run()
+        } catch {
+            if acquired { try? files.removeItem(at: lock) }
+            busy = false; failed = true; status = error.localizedDescription
+        }
+    }
+}
