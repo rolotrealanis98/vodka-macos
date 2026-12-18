@@ -899,7 +899,7 @@ enum Made {
     Title,
     /// A title's whose calls are written down ([`thin`]): no host list.
     Front,
-    /// Translator shell. Its first command (RESET) acquires the host.
+    /// Translator list, opened by its stream's first RESET.
     Back,
 }
 
@@ -932,7 +932,8 @@ fn boxed(kind: u32, pipeline: This, made: Made) -> Box<List> {
                     None
                 }
             }),
-            Made::Front | Made::Back => None,
+            Made::Front => None,
+            Made::Back => spare_list(compute_for(kind)),
         },
         state: {
             let mut state = crate::draw::State::default();
@@ -991,17 +992,21 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
     // SAFETY: the title passes one of our lists.
     let uploads = unsafe { &(*this.cast::<List>()).uploads };
     uploads.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut opened = false;
     // The parts of a recording that was cut and never submitted go with it
     // (a submission takes the parts it runs).
     {
         // SAFETY: the title passes one of our lists, and neither records
         // into it nor submits it during its reset.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
-        if list.host.is_none() {
-            list.host = spare_list(compute_for(list.kind));
-            if list.host.is_none() && crate::host::host().is_some() {
+        // Only a detached shell needs a replacement. A CPU-only recording
+        // has never had a host and must not initialize a device on RESET.
+        if list.host.is_none() && list.taken.load(std::sync::atomic::Ordering::Relaxed) {
+            let Some(host) = fresh_list(compute_for(list.kind)) else {
                 return object::E_OUTOFMEMORY;
-            }
+            };
+            list.host = Some(host);
+            opened = true;
         }
         list.earlier.clear();
         list.gate.clear();
@@ -1010,11 +1015,39 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         list.syncs.store(0, std::sync::atomic::Ordering::Relaxed);
     }
     with_state(this, |host, state| {
-        host.reset();
+        if !opened {
+            host.reset();
+        }
         crate::cardzones::own(host, crate::cardzones::START);
         state.reset(pipeline);
     });
     S_OK
+}
+
+#[test]
+#[ignore = "requires an isolated D3D12 device and idle list pool"]
+fn detached_shell_reopens_and_recycles_on_both_queue_types() {
+    assert!(crate::host::late());
+    for kind in [0, 2] {
+        let mut list = back_list_boxed(kind);
+        let this: This = (&raw mut *list).cast_const().cast();
+        for _ in 0..3 {
+            assert_eq!(reset(this, std::ptr::dangling(), std::ptr::null()), S_OK);
+            let host = list.host.as_ref().expect("open recording");
+            assert_eq!(host.compute, compute_for(kind));
+            assert!(!host.released());
+            assert_eq!(close(this), S_OK);
+            let (flight, order) = detach(&[this, this]);
+            assert_eq!(order, [0, 0]);
+            assert!(list.host.is_none());
+            let (repeat, _) = detach(&[this]);
+            assert!(repeat[0].host.released());
+            assert_eq!(repeat[0].host.compute, compute_for(kind));
+            // Empty recordings: no work in flight when returned to the pool.
+            recycle(repeat, &[]);
+            recycle(flight, &[0]);
+        }
+    }
 }
 
 /// A resource barrier as titles pass it: type, flags, then a resource and

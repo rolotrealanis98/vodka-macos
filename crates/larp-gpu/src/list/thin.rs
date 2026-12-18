@@ -3579,6 +3579,7 @@ mod retain_tests {
         let mut front = Front::default();
         front.begin(0, std::ptr::null());
         let recording = front.recording.clone().unwrap();
+        let back = CpuBack::attach(&recording);
         held(&recording.inner).scheduled = true;
         for object in &objects[..RETAIN_SLOTS] {
             front.retain(&object.object);
@@ -3608,6 +3609,7 @@ mod retain_tests {
             object.check(1, 1);
         }
         drop(front);
+        drop(back);
         drop(recording);
         for object in &objects {
             object.check(1, 1);
@@ -3637,6 +3639,7 @@ mod retain_tests {
             front.retain(&b.object);
         }
         let recording = front.recording.clone().unwrap();
+        let _back = CpuBack::attach(&recording);
         held(&recording.inner).scheduled = true;
         front.close();
         if !recording.done() {
