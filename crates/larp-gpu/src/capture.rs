@@ -255,8 +255,20 @@ pub(crate) fn frame_drew(frame: u64, drawn: u64) {
     }
 }
 
-/// Whether frame `n` is saved.
+pub(crate) fn temporal_test() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_TEMPORAL_TEST").as_deref() == Ok("1"))
+}
+
+fn line_sample(n: u64) -> bool {
+    temporal_test() && n.is_multiple_of(24)
+}
+
+/// Whether frame `n` needs a readback.
 pub(crate) fn wanted(n: u64) -> bool {
+    if line_sample(n) {
+        return true;
+    }
     // Before the world, with `LARP_CAPTURE_WORLD`: every 16th frame too
     // (small pictures of menus, loading screens and title cards).
     let before_world = world_on() && n.is_multiple_of(16) && WORLD.load(std::sync::atomic::Ordering::Relaxed) == u64::MAX;
@@ -430,7 +442,74 @@ fn read_back_of(
     }
 }
 
-/// Saves a frame read back by [`read_back`] (8-bit color only).
+// Track the longest near-horizontal dark ridge on a locally uniform
+// background. Use its subpixel center of darkness: a sloping straight
+// wire has zero second difference, a staircase has spikes at its bends.
+// A short or missing ridge is not evidence of a smooth picture.
+fn line_stats(rows: &[u8], pitch: usize, width: usize, height: usize) -> (usize, f32, f32, f32) {
+    let w = width.min(640);
+    let h = height.min(360);
+    if w < 3 || h < 7 {
+        return (0, 0.0, 0.0, 0.0);
+    }
+    let start = (height - h) / 2 * pitch + (width - w) / 2 * 4;
+    let mut best = (0, 0.0, 0.0, 0.0);
+    // Previous two centers, length, total curvature and contrast.
+    let mut prev = vec![(0f32, 0f32, 0usize, 0f32, 0f32, 0f32); h];
+    let mut next = prev.clone();
+    for x in 0..w {
+        let green = |y: usize| rows[start + y * pitch + 4 * x + 1] as f32;
+        next.fill((0.0, 0.0, 0, 0.0, 0.0, 0.0));
+        for y in 3..h-3 {
+            let c = green(y);
+            if c >= green(y-1) || c > green(y+1) {
+                continue;
+            }
+            let (above, below) = (green(y-3), green(y+3));
+            let bg = (above + below) * 0.5;
+            if bg - c < 32.0 || (above - below).abs() > 20.0 {
+                continue;
+            }
+            let a = (bg - green(y-1)).max(0.0);
+            let b = (bg - green(y+1)).max(0.0);
+            let center = y as f32 + (b - a) / (a + b + bg - c);
+            let (last, older, len, sum, contrast, first) = prev[y-1..=y+1].iter().copied()
+                .filter(|v| (v.0 - center).abs() <= 1.25)
+                .max_by_key(|v| v.2).unwrap_or_default();
+            let sum = sum + if len >= 2 { (center - 2.0 * last + older).abs() } else { 0.0 };
+            let contrast = contrast + bg - c;
+            let first = if len == 0 { center } else { first };
+            next[y] = (center, last, len + 1, sum, contrast, first);
+            if len >= 31 && len + 1 > best.0 {
+                best = (len + 1, sum / (len - 1) as f32, contrast / (len + 1) as f32, (center-first)/len as f32);
+            }
+        }
+        std::mem::swap(&mut prev, &mut next);
+    }
+    best
+}
+
+#[test]
+fn line_probe_distinguishes_steps_from_a_subpixel_slope() {
+    let sample = |smooth: bool| {
+        let mut rows = vec![255; 64*32*4];
+        for x in 0..64 {
+            let i = ((6 + x/4)*64 + x)*4 + 1;
+            let fraction = if smooth { (x%4) as u8 * 60 } else { 0 };
+            rows[i] = 15 + fraction;
+            rows[i+64*4] = 255 - fraction;
+        }
+        line_stats(&rows, 64*4, 64, 32)
+    };
+    let (len, smooth, _, slope) = sample(true);
+    assert_eq!(len, 64);
+    assert_eq!(slope, 0.25);
+    assert!(smooth < 0.001);
+    assert!(sample(false).1 > 0.4);
+    assert_eq!(line_stats(&[255; 1024], 64, 16, 16).0, 0);
+}
+
+/// Measure a temporal sample or save a normal capture (8-bit color only).
 pub(crate) fn save_read_back(
     frame: u64,
     buffer: &ID3D12Resource,
@@ -452,9 +531,14 @@ pub(crate) fn save_read_back(
         if buffer.Map(0, None, Some(&mut data)).is_err() {
             return;
         }
-        let len = f.RowPitch as usize * f.Height as usize;
+        let len = (f.Height as usize - 1) * f.RowPitch as usize + f.Width as usize * 4;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), len);
-        save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
+        if line_sample(frame) {
+            let (span, roughness, contrast, slope) = line_stats(rows, f.RowPitch as usize, f.Width as usize, f.Height as usize);
+            tracing::info!(frame, span, roughness, contrast, slope, "temporal: center line");
+        } else {
+            save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
+        }
         buffer.Unmap(0, None);
     }
 }

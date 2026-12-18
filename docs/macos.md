@@ -111,6 +111,20 @@ and blends along the lower-contrast direction. It cannot reconstruct
 missing geometry or fix temporal jitter. Check for `Directional line AA`
 in the log and compare real frame times; the filter adds a compute pass.
 
+For a wire comparison use `--temporal-test normal` then `--temporal-test reverse`
+with `--output 1440p --render-mode 1080p --no-effects --soft-textures --real-frames`
+and `--play`. The second run negates both jitter offsets. Center a slightly
+sloping wire against clear sky, hold still, pan slowly and hold again.
+Use `temporal-{normal,reverse}-*.log`, outside automatic stall learning.
+Every 24th present incurs a synchronous readback; do not benchmark FPS
+with either mode. Only numbers are logged. `span` is the longest qualifying
+dark ridge in the center 640×360 pixels, not an object ID. Ignore zero spans
+and compare similar slopes, spans and contrast. Lower `roughness` means
+smaller mean absolute second differences of the ridge center in pixels;
+loss of contrast or disappearance is not an improvement. Motion vector
+metadata and reset requests describe the bridge inputs, not per-pixel
+motion correctness or MetalFX's internal history rejection.
+
 For a short GPU profile add `--gpu-times --real-frames` to the play command.
 Inspect `gpu-times-*.log` for `LARP_CARD_TIMES` reports. Queue times overlap;
 check for missing marks and zero timestamp counts before ranking passes.

@@ -2034,6 +2034,24 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
 
         drop(restore_mask);
+        if crate::capture::temporal_test() {
+            // Log what crossed the NGX boundary, including resets added by
+            // evaluate_with_history. These aren't MetalFX's internal rejection decisions.
+            let frame = crate::queue::presented() + 1;
+            if dispatch <= 32 || evaluated_reset != Some(false) || frame.is_multiple_of(24) {
+                // SAFETY: live motion texture resolved above for this evaluation.
+                let mv = unsafe { ID3D12Resource::from_raw_borrowed(&vectors).unwrap().GetDesc() };
+                tracing::info!(
+                    frame, dispatch, jitter = ?jitter, negated = ngx.negate_jitter,
+                    mv_scale = ?scale.map(|v| if v == 0.0 { 1.0 } else { v }),
+                    mv_size = ?[mv.Width, u64::from(mv.Height)], mv_format = mv.Format.0,
+                    mv_jittered = ctx.flags & FFX_MV_JITTERED != 0,
+                    mv_at_output = ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0,
+                    render = ?render, upscale = ?upscale, frame_ms, requested_reset = reset,
+                    evaluated_reset = ?evaluated_reset, "temporal: reconstruction inputs"
+                );
+            }
+        }
         if let Some(reset) = evaluated_reset {
             EVALUATED.fetch_add(1, Relaxed);
             RESETS.fetch_add(u64::from(reset), Relaxed);

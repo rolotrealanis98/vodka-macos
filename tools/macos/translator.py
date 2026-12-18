@@ -184,6 +184,8 @@ def main(argv=None):
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
     parser.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
     parser.add_argument("--line-aa", action="store_true", help="smooth diagonal steps after MetalFX instead of sharpening")
+    parser.add_argument("--temporal-test", choices=("normal", "reverse"),
+                        help="sample line stability with standard or reversed MetalFX jitter")
     parser.add_argument("--gpu-times", action="store_true", help="profile GPU passes during play (adds timestamp overhead)")
     parser.add_argument("--learn-stalls", action="store_true",
                         help="prioritize slow material variants and recover cached draws during play startup")
@@ -206,6 +208,9 @@ def main(argv=None):
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
     args = parser.parse_args(argv)
+    if args.temporal_test and not ((args.play or args.check) and args.real_frames and
+                                   args.render_mode == "1080p" and not args.gpu_times):
+        parser.error("--temporal-test needs 1080p to 1440p real-frame play or check without GPU profiling")
     if args.gpu_times and not (args.play or args.check):
         parser.error("--gpu-times requires --play or --check")
     if args.learn_stalls and (not args.play or args.prewarm):
@@ -277,6 +282,10 @@ def main(argv=None):
         overrides["LARP_MIP_BIAS"] = "0.5"
     if args.line_aa:
         overrides.update(LARP_LINE_AA="1", LARP_SHARPENING="0", LARP_UPSCALER="dlss")
+    if args.temporal_test:
+        overrides["LARP_TEMPORAL_TEST"] = "1"
+        if args.temporal_test == "reverse":
+            overrides["LARP_DLSS_JITTER"] = "negate"
     if args.render_mode == "1080p":
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
     if args.render_mode in ("960p", "1080p"):
@@ -349,6 +358,8 @@ def main(argv=None):
         env.pop("VODKA_SWITCH_PAD")
         print(f"Using your regular save folder {data}", flush=True)
         log = home/f"play-{time.time_ns()}.log"
+        if args.temporal_test:
+            log = home/f"temporal-{args.temporal_test}-{time.time_ns()}.log"
         if args.gpu_times:
             log = home/f"gpu-times-{time.time_ns()}.log"
             print("GPU timing run: compare pass costs, not overall FPS.", flush=True)
