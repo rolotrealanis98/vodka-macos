@@ -99,6 +99,12 @@ Add `--real-frames` for the matching interpolation-off control.
 vignette, dark edges and heat haze for this launch. Use the same flag
 for `--prepare-only`; the effects change shader translation.
 
+For a short GPU profile add `--gpu-times --real-frames` to the play command.
+Inspect `gpu-times-*.log` for `LARP_CARD_TIMES` reports. Queue times overlap;
+check for missing marks and zero timestamp counts before ranking passes.
+Timestamp overhead can change pacing. Compare throughput without `--gpu-times`.
+Profiles stay outside the `play-*.log` history used for stall learning.
+
 To evaluate candidate selection offline, run the ignored `adaptive::tests::replay`
 with `VODKA_REPLAY_DIR` pointing to a private copy of the earlier creation
 and shader lists, `drawn-pipelines.txt` extended through the test drive,

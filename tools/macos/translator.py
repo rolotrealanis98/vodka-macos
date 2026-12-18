@@ -182,6 +182,7 @@ def main(argv=None):
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
                         help="select the internal render scale for 1080p or 1440p output")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
+    parser.add_argument("--gpu-times", action="store_true", help="profile GPU passes during play (adds timestamp overhead)")
     parser.add_argument("--learn-stalls", action="store_true",
                         help="prioritize slow material variants and recover cached draws during play startup")
     parser.add_argument("--vsync", action="store_true",
@@ -203,6 +204,8 @@ def main(argv=None):
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
     args = parser.parse_args(argv)
+    if args.gpu_times and not (args.play or args.check):
+        parser.error("--gpu-times requires --play or --check")
     if args.learn_stalls and (not args.play or args.prewarm):
         parser.error("--learn-stalls requires selective --play without --prewarm")
     if args.output == "1440p" and not args.render_mode:
@@ -340,6 +343,9 @@ def main(argv=None):
         env.pop("VODKA_SWITCH_PAD")
         print(f"Using your regular save folder {data}", flush=True)
         log = home/f"play-{time.time_ns()}.log"
+        if args.gpu_times:
+            log = home/f"gpu-times-{time.time_ns()}.log"
+            print("GPU timing run: compare pass costs, not overall FPS.", flush=True)
         if args.prewarm:
             print("Prewarming shaders and pipelines before launch. This can take a long time.", flush=True)
             # The prewarm subcommand includes this prefix's captured shader containers.
@@ -359,6 +365,8 @@ def main(argv=None):
                     count = learn_stalls(previous, home/"cache"/f"d3dmetal-{version}"/"pipelines")
                     print(f"Learned {count} new slow pipeline hints from {previous.name}", flush=True)
             env["LARP_MACOS_WARM_REQUEST"] = "Z:" + str(log.with_suffix(".warm")).replace("/", "\\")
+        if args.gpu_times:
+            env["LARP_CARD_TIMES"] = "1"
     else:
         if args.prewarm and not (home/"prepared.ok").is_file():
             # No driver cache from a previous probe or failed attempt may

@@ -244,6 +244,15 @@ class Comparison(unittest.TestCase):
                 for key in ("DEPTH_OF_FIELD", "VIGNETTE", "AIM_VIGNETTE", "DARK_EDGES", "HEAT_HAZE"):
                     self.assertEqual(clean["LARP_" + key], "off")
                     self.assertNotIn("LARP_" + key, native)
+            self.assertNotIn("LARP_CARD_TIMES", clean)
+            t.main([*args, "--output", "1440p", "--render-mode", "1080p", "--no-effects",
+                    "--learn-stalls", "--real-frames", "--gpu-times"])
+            profile = run.call_args.kwargs["env"]
+            self.assertEqual(profile["LARP_CARD_TIMES"], "1")
+            self.assertNotIn("LARP_CARD_TIMES", probed)
+            self.assertEqual(len(list(play.glob("gpu-times-*.log"))), 1)
+            for key in ("LARP_RESOLUTION", "LARP_UPSCALER_SCALE", "LARP_FRAME_GENERATION", "LARP_RT"):
+                self.assertEqual(profile[key], clean[key])
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--output", "1440p", "--render-mode", "native"])
             self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
