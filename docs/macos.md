@@ -104,6 +104,13 @@ filtered textures. Compare distant road markings against the same view
 without the flag. This can soften texture detail but does not smooth geometry
 edges. Look for `LARP_MIP_BIAS` in the play log to confirm sampler changes.
 
+`--line-aa` selects a directional filter after MetalFX reconstruction
+instead of sharpening. Compare with the same output, texture filter and
+frame generation setting. The pass looks for local steps in both axes
+and blends along the lower-contrast direction. It cannot reconstruct
+missing geometry or fix temporal jitter. Check for `Directional line AA`
+in the log and compare real frame times; the filter adds a compute pass.
+
 For a short GPU profile add `--gpu-times --real-frames` to the play command.
 Inspect `gpu-times-*.log` for `LARP_CARD_TIMES` reports. Queue times overlap;
 check for missing marks and zero timestamp counts before ranking passes.

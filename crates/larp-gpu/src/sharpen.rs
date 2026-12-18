@@ -46,6 +46,8 @@ pub enum Mode {
     Rcas = 0,
     /// AMD FidelityFX CAS: 3x3 contrast-adaptive micro-contrast sharpening.
     Cas = 1,
+    /// Optional post-reconstruction line smoothing instead of sharpening.
+    LineAa = 2,
 }
 
 impl Mode {
@@ -60,6 +62,7 @@ impl Mode {
         match self {
             Self::Rcas => "AMD RCAS",
             Self::Cas => "AMD CAS",
+            Self::LineAa => "Directional line AA",
         }
     }
 
@@ -344,6 +347,36 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float max_lin = max(max(max(max3(b_lin), max3(d_lin)), max(max3(f_lin), max3(h_lin))), max3(e_lin));
     float s = saturate(g_strength);
 
+#if LINE_AA
+    // Compare slopes in perceptual space, but blend the original samples.
+    // A straight wire has contrast across it only. At a stair step both
+    // axes change: spread coverage along the wire, not across its width.
+    const float3 lum = float3(0.2126, 0.7152, 0.0722);
+    float y = dot(e, lum);
+    float yn = dot(b, lum), ys = dot(h, lum);
+    float yw = dot(d, lum), ye = dot(f, lum);
+    float dx = max(abs(yw-y), abs(ye-y));
+    float dy = max(abs(yn-y), abs(ys-y));
+    float threshold = max(0.025, 0.10 * max(y, max(max(yw, ye), max(yn, ys))));
+    if (min(dx, dy) <= threshold) {
+        g_dst[pos] = center;
+        return;
+    }
+    float nw = dot(to_work(load_clamped(pos + int2(-1,-1)).rgb), lum);
+    float ne = dot(to_work(load_clamped(pos + int2( 1,-1)).rgb), lum);
+    float sw = dot(to_work(load_clamped(pos + int2(-1, 1)).rgb), lum);
+    float se = dot(to_work(load_clamped(pos + int2( 1, 1)).rgb), lum);
+    float horizontal = abs(nw-yn) + abs(ne-yn) + abs(sw-ys) + abs(se-ys) + abs(yw-y) + abs(ye-y);
+    float vertical = abs(nw-yw) + abs(sw-yw) + abs(ne-ye) + abs(se-ye) + abs(yn-y) + abs(ys-y);
+    float alongX = saturate(0.5 + 2.0 * (vertical-horizontal) / max(horizontal+vertical, 1e-5));
+    float3 adjacent = lerp(b_lin + h_lin, d_lin + f_lin, alongX) * 0.5;
+    // A lone texel or checkerboard has no continuous line through it.
+    float4 diagonal = abs(float4(nw, ne, sw, se) - y);
+    float spread = max(max(diagonal.x, diagonal.y), max(diagonal.z, diagonal.w))
+                 - min(min(diagonal.x, diagonal.y), min(diagonal.z, diagonal.w));
+    float weight = 0.44 * smoothstep(threshold, 2.0 * threshold, min(min(dx, dy), spread));
+    g_dst[pos] = float4(lerp(e_lin, adjacent, weight), center.a);
+#else
 #if SHARPEN_CAS
     // AMD FidelityFX CAS (Contrast Adaptive Sharpening) with 3x3 soft min/max.
     float3 a_lin = sanitize(load_clamped(pos + int2(-1, -1)).rgb);
@@ -378,6 +411,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
 #endif
 
     g_dst[pos] = float4(from_work(outRGB, max_lin), center.a);
+#endif
 }
 #endif
 "#;
@@ -388,15 +422,16 @@ void main(uint3 tid : SV_DispatchThreadID) {
 /// emit the direct shader unchanged.
 fn source(mode: Mode, hdr: bool, tile_opt_in: bool) -> String {
     format!(
-        "#define SHARPEN_HDR {}\n#define SHARPEN_CAS {}\n#define SHARPEN_RCAS_TILE {}\n{SHADER_BODY}",
+        "#define SHARPEN_HDR {}\n#define SHARPEN_CAS {}\n#define SHARPEN_RCAS_TILE {}\n#define LINE_AA {}\n{SHADER_BODY}",
         u8::from(hdr),
         u8::from(mode == Mode::Cas),
         u8::from(uses_rcas_tile(mode, hdr, tile_opt_in)),
+        u8::from(mode == Mode::LineAa),
     )
 }
 
 /// What the pass records with: the heap of its views, the root signature,
-/// pipelines for `(RCAS|CAS) x (SDR|HDR)`, and our scratch texture.
+/// pipelines for each filter in SDR and HDR, and our scratch texture.
 struct Pass {
     #[cfg(feature = "replay")]
     signature: Vec<u8>,
@@ -406,7 +441,7 @@ struct Pass {
     step: u32,
     next: AtomicU32,
     root: ID3D12RootSignature,
-    pipelines: [OnceLock<Option<ID3D12PipelineState>>; 4],
+    pipelines: [OnceLock<Option<ID3D12PipelineState>>; 6],
     copy: Mutex<Option<ID3D12Resource>>,
 }
 
@@ -476,7 +511,7 @@ impl Pass {
                 views,
                 next: AtomicU32::new(0),
                 root,
-                pipelines: [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()],
+                pipelines: std::array::from_fn(|_| OnceLock::new()),
                 copy: Mutex::new(None),
             })
         }
@@ -584,7 +619,7 @@ impl Pass {
             filter = mode.label(),
             space = if hdr { "linear HDR" } else { "SDR" },
             strength = strength(),
-            "sharpening: {} on DLSS's picture; scratch target made",
+            "output filter: {} on DLSS's picture; scratch target made",
             mode.label(),
         );
         *copy = Some(made.clone());
@@ -615,10 +650,12 @@ pub(crate) fn prepare_dlss_target(output: *mut c_void, hdr: bool) -> Option<(ID3
     LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
     HDR.store(hdr, Relaxed);
     let strength = strength();
-    if strength <= 0.0 || GIVEN_UP.get().is_some() {
+    static LINE_AA: OnceLock<bool> = OnceLock::new();
+    let line_aa = *LINE_AA.get_or_init(|| std::env::var("LARP_LINE_AA").as_deref() == Ok("1"));
+    if (!line_aa && strength <= 0.0) || GIVEN_UP.get().is_some() {
         return None;
     }
-    let mode = mode();
+    let mode = if line_aa { Mode::LineAa } else { mode() };
     // SAFETY: the host texture of the title's output, alive through this call.
     let output = unsafe { ID3D12Resource::from_raw_borrowed(&output) }?;
     let host = crate::host::host()?;
@@ -672,6 +709,7 @@ pub(crate) fn record_from(
     let zone_name = match mode {
         Mode::Rcas => "layer: AMD RCAS sharpening of DLSS's picture",
         Mode::Cas => "layer: AMD CAS sharpening of DLSS's picture",
+        Mode::LineAa => "layer: directional line AA",
     };
     crate::cardzones::own(list, zone_name);
     #[cfg(feature = "diagnostics")]
@@ -811,7 +849,7 @@ mod tests {
     #[test]
     fn all_rcas_and_cas_shader_variants_compile_cleanly() {
         use windows::core::s;
-        for filter in [Mode::Rcas, Mode::Cas] {
+        for filter in [Mode::Rcas, Mode::Cas, Mode::LineAa] {
             for hdr in [false, true] {
                 let hlsl = source(filter, hdr, false);
                 let bytecode = crate::host::compile(&hlsl, s!("main"), s!("cs_5_1"))
@@ -1409,7 +1447,10 @@ mod tests {
             let mut ran_hdr_f32 = false;
             let mut ran_hdr_f16 = false;
 
-            for (case_i, c) in cases.iter().enumerate() {
+            let wire = Case { format: DXGI_FORMAT_R8G8B8A8_UNORM, bpp: 4, hdr: false, tex_w: 16, tex_h: 16, width: 16, height: 16, strength: 0.0 };
+            let aa = pass.make_with(&device, Mode::LineAa, false, false).expect("line AA PSO");
+            for (case_i, c) in cases.iter().chain([&wire]).enumerate() {
+                let line_test = case_i == cases.len();
                 if !usable(&device, c.format) {
                     continue;
                 }
@@ -1439,7 +1480,16 @@ mod tests {
                 let row_bytes = c.tex_w as usize * c.bpp;
                 let buf_bytes = (row_pitch * c.tex_h as usize).max(total_bytes as usize);
 
-                let (src_bytes, sentinel_bytes) = fill_rows(c.format, c.tex_w as usize, c.tex_h as usize, row_pitch, (case_i as u32) + 1);
+                let (mut src_bytes, sentinel_bytes) = fill_rows(c.format, c.tex_w as usize, c.tex_h as usize, row_pitch, (case_i as u32) + 1);
+                if line_test {
+                    for y in 0..16 {
+                        for x in 0..16 {
+                            let v = if y == 6 + usize::from(x >= 8) { 0 } else { 255 };
+                            let off = y * row_pitch + x * 4;
+                            src_bytes[off..off+4].copy_from_slice(&[v, v, v, 137]);
+                        }
+                    }
+                }
 
                 let src_tex = make_resource(&device, D3D12_HEAP_TYPE_DEFAULT, &tex_desc, D3D12_RESOURCE_STATE_COPY_DEST);
                 let dst_ref = make_resource(&device, D3D12_HEAP_TYPE_DEFAULT, &tex_desc, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -1498,7 +1548,7 @@ mod tests {
                 ]);
 
                 let params = Params { width: c.width, height: c.height, strength: c.strength, _pad: 0 };
-                let (pso_a, pso_b) = if c.hdr { (&pso_hdr_ref, &pso_hdr_tiled) } else { (&pso_sdr_ref, &pso_sdr_opt) };
+                let (pso_a, pso_b) = if line_test { (&aa, &aa) } else if c.hdr { (&pso_hdr_ref, &pso_hdr_tiled) } else { (&pso_sdr_ref, &pso_sdr_opt) };
                 list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
                 list.SetComputeRootSignature(&pass.root);
                 list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const params).cast(), 0);
@@ -1531,6 +1581,16 @@ mod tests {
                 readback_tiled.Map(0, None, Some(&mut tiled_ptr)).expect("map tiled readback");
                 let ref_bytes = std::slice::from_raw_parts(ref_ptr.cast::<u8>(), buf_bytes);
                 let tiled_bytes = std::slice::from_raw_parts(tiled_ptr.cast::<u8>(), buf_bytes);
+                if line_test {
+                    let pixel = |x: usize, y: usize| &ref_bytes[y * row_pitch + x * 4..][..4];
+                    assert_eq!(pixel(4, 6), &[0, 0, 0, 137]);
+                    assert_eq!(pixel(4, 7), &[255, 255, 255, 137]);
+                    for (x, y) in [(7, 6), (8, 7)] {
+                        assert!((40..80).contains(&pixel(x, y)[0]));
+                        assert!((175..215).contains(&pixel(x, 13-y)[0]));
+                        assert_eq!(pixel(x, y)[3], 137);
+                    }
+                }
 
                 for y in 0..c.tex_h as usize {
                     let start = y * row_pitch;
