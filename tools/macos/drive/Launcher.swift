@@ -33,7 +33,7 @@ struct Launcher: View {
                         }
                         Divider()
                     }
-                    ForEach(1...15,id:\.self) { i in
+                    ForEach(1...names.count,id:\.self) { i in
                         Button {
                             session.config = Configuration(i)
                         } label: {
@@ -93,7 +93,7 @@ struct Launcher: View {
             HStack { Text("Upscaling"); Spacer(); Picker("Upscaling",selection:$session.config.output) {
                 ForEach(Configuration.outputs,id:\.self) { Text($0) }
             }.labelsHidden().pickerStyle(.menu) }
-            Text(config.native ? "1920 × 1080 native" : "1920 × 1080  →  2560 × 1440")
+            Text(config.resolution)
                 .font(.callout.monospacedDigit()).foregroundStyle(muted)
             Divider()
             setting("MetalFX frame generation · 2×",Binding(get:{ config.generated },set:{session.config.frames = $0}))
@@ -105,6 +105,8 @@ struct Launcher: View {
             .onChange(of:config.output) {
                 if config.native {
                     session.config.frames = false; session.config.lines = false
+                    session.config.diagnostics = "Off"
+                } else if config.balanced && config.diagnostics.hasSuffix("jitter") {
                     session.config.diagnostics = "Off"
                 }
             }
@@ -118,7 +120,9 @@ struct Launcher: View {
             setting("Reuse HUD across frames",Binding(get:{config.generated && config.hud},set:{session.config.hud = $0})).disabled(!config.generated)
             Divider()
             HStack { Text("Diagnostics"); Spacer(); Picker("Diagnostics",selection:$session.config.diagnostics) {
-                ForEach(Configuration.modes,id:\.self) { Text($0) }
+                ForEach(Configuration.modes,id:\.self) { mode in
+                    Text(mode).disabled(config.balanced && mode.hasSuffix("jitter"))
+                }
             }.labelsHidden().disabled(config.native) }
             Text("Diagnostics use real frames only. Test one change at a time for a fair comparison.")
                 .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
@@ -197,7 +201,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if args.last == "--verify" {
-            for n in 1...15 {
+            var expected = Configuration(8).arguments("--play")
+            expected[expected.firstIndex(of:"--render-mode")! + 1] = "960p"
+            precondition(Configuration(16).arguments("--play") == expected)
+            for n in 1...names.count {
                 let config = Configuration(n)
                 precondition(config.preset == n)
                 let args = config.arguments("--play")
