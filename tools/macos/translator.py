@@ -22,7 +22,7 @@ OUTPUT_SIZES = {**setup.OUTPUT_SIZES, "1440p": "2560x1440"}
 # Both 960p profiles round to 1712x960 on the same 16-pixel tile grid.
 RENDER_SCALES = {
     "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889"},
-    "1440p": {"960p": "0.66666667"},
+    "1440p": {"960p": "0.66666667", "1080p": "0.75"},
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
 CROSS = "crossarch"
@@ -178,9 +178,10 @@ def main(argv=None):
     parser.add_argument("--wine", help="Wine root, bin/wine, MetalSharp Wine or CrossOver application")
     parser.add_argument("--gptk", help="GPTK 4 beta 4 redist/lib or containing directory")
     parser.add_argument("--output", choices=tuple(OUTPUT_SIZES), default="720p",
-                        help="Series S output size (1440p requires --render-mode 960p)")
-    parser.add_argument("--render-mode", choices=tuple(RENDER_SCALES["1080p"]),
+                        help="Series S output size (1440p requires --render-mode 960p or 1080p)")
+    parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
                         help="select the internal render scale for 1080p or 1440p output")
+    parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
     parser.add_argument("--learn-stalls", action="store_true",
                         help="prioritize slow material variants and recover cached draws during play startup")
     parser.add_argument("--vsync", action="store_true",
@@ -204,8 +205,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.learn_stalls and (not args.play or args.prewarm):
         parser.error("--learn-stalls requires selective --play without --prewarm")
-    if args.output == "1440p" and args.render_mode != "960p":
-        parser.error("--output 1440p requires --render-mode 960p")
+    if args.output == "1440p" and not args.render_mode:
+        parser.error("--output 1440p requires --render-mode 960p or 1080p")
     if args.render_mode and args.render_mode not in RENDER_SCALES.get(args.output, {}):
         parser.error("unsupported render mode for this output size")
     if args.prewarm and not (args.play or args.run):
@@ -264,7 +265,12 @@ def main(argv=None):
         scale = (RENDER_SCALES[args.output][args.render_mode] if args.render_mode
                  else setup.SERIES_S_SCALES[args.output])
         overrides.update(LARP_RESOLUTION=OUTPUT_SIZES[args.output], LARP_UPSCALER_SCALE=scale)
-    if args.render_mode == "960p":
+    if args.no_effects:
+        overrides.update(LARP_DEPTH_OF_FIELD="off", LARP_VIGNETTE="off", LARP_AIM_VIGNETTE="off",
+                         LARP_DARK_EDGES="off", LARP_HEAT_HAZE="off", LARP_SHARPENING="0")
+    if args.render_mode == "1080p":
+        overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
+    if args.render_mode in ("960p", "1080p"):
         overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
         if not args.real_frames:
             overrides["LARP_MVFG_FALLBACK"] = "0"
@@ -346,7 +352,7 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
-                if arm and (args.render_mode == "960p" or (args.render_mode == "native" and args.real_frames)):
+                if arm and (args.render_mode in ("960p", "1080p") or (args.render_mode == "native" and args.real_frames)):
                     env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
                 if previous:

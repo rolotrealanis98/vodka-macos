@@ -374,7 +374,10 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
             );
         }
     }
-    let render = scaled_size(width, height, scale, upscaler_of(selected));
+    static EXACT: OnceLock<bool> = OnceLock::new();
+    let exact = *EXACT.get_or_init(|| larp_core::host::on_macos()
+        && std::env::var("LARP_MACOS_EXACT_1080P").as_deref() == Ok("1"));
+    let render = requested_size(width, height, scale, upscaler_of(selected), exact);
     // The size hook can be installed even if the mode hook failed.
     if width > 0 && render.0 > 0 && NOT_USED.get().is_none()
         && let Some(scale) = dlss_mip_scale(selected, Some(render.0 as f32 / width as f32))
@@ -382,6 +385,15 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
         crate::mip_bias::set_scale(Some(scale));
     }
     render
+}
+
+fn requested_size(width: i32, height: i32, scale: f32, backend: u32, exact: bool) -> (i32, i32) {
+    // Experimental MetalFX active rectangle. Leave the allocation maximum
+    // and the grid for other scales, backends and display changes alone.
+    if exact && backend == DLSS && (width, height) == (2560, 1440) && scale == 0.75 {
+        return (1920, 1080);
+    }
+    scaled_size(width, height, scale, backend)
 }
 
 fn scaled_size(width: i32, height: i32, scale: f32, backend: u32) -> (i32, i32) {
@@ -2291,6 +2303,9 @@ mod tests {
 
     #[test]
     fn scaled_reflection_buffers_have_no_partial_tiles() {
+        assert_eq!(super::requested_size(2560, 1440, 0.75, DLSS, true), (1920, 1080));
+        assert_eq!(super::requested_size(2560, 1440, 0.75, DLSS, false), (1920, 1088));
+        assert_eq!(super::requested_size(2560, 1440, 0.75, FSR, true), (1920, 1088));
         assert_eq!(scaled_size(3440, 1440, 0.58, DLSS), (2000, 832));
         assert_eq!(scaled_size(2560, 1440, 0.58, DLSS), (1488, 832));
         assert_eq!(scaled_size(3440, 1440, 0.6003, DLSS), (2064, 864));

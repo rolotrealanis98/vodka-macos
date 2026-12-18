@@ -1434,6 +1434,7 @@ fn card_clock_watch(clock: &'static CardClock, queue: usize) {
         return;
     };
     let other = crate::queues::other(queue);
+    let mac = larp_core::host::on_macos();
     let mut seen = 0;
     loop {
         let target = {
@@ -1446,7 +1447,8 @@ fn card_clock_watch(clock: &'static CardClock, queue: usize) {
         };
         // SAFETY: the clock's fence and this thread's event.
         unsafe {
-            if clock.fences[queue].SetEventOnCompletion(target, event).is_ok() {
+            let fence = &clock.fences[queue];
+            if (!mac || fence.GetCompletedValue() < target) && fence.SetEventOnCompletion(target, event).is_ok() {
                 WaitForSingleObject(event, INFINITE);
             }
         }

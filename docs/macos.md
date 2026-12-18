@@ -88,6 +88,17 @@ for both. To test MetalFX interpolation separately omit `--real-frames`
 on the 1440p run. The 960p preset disables fallback to MVFG; check the
 actual generated present count and time real frames separately.
 
+For the experimental MetalFX 2× test, use `--compare-runtime crossarch
+--play --learn-stalls --output 1440p --render-mode 1080p --no-effects`.
+This asks for a 1920×1080 active rectangle instead of rounding up to
+1920×1088. It bypasses the usual full-tile alignment only for the Mac
+DLSS bridge at 75% of 2560×1440. Check the first evaluated input/output
+and generated presents in the log, and inspect the bottom edge in play.
+Add `--real-frames` for the matching interpolation-off control.
+`--no-effects` disables sharpening, depth of field, vignette, aim/speed
+vignette, dark edges and heat haze for this launch. Use the same flag
+for `--prepare-only`; the effects change shader translation.
+
 To evaluate candidate selection offline, run the ignored `adaptive::tests::replay`
 with `VODKA_REPLAY_DIR` pointing to a private copy of the earlier creation
 and shader lists, `drawn-pipelines.txt` extended through the test drive,
