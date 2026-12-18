@@ -539,6 +539,169 @@ fn every_rebound_stride_table_lives_until_the_list_is_released() {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct FedTableSrvEntry {
+    heap: usize,
+    at: u64,
+    len: u32,
+    slot: u32,
+    bias: u32,
+    epoch: u16,
+}
+
+type FedKey = (usize, u64, u32);
+
+// Mac raw_at always publishes the shadow descriptor, so the same entry
+// serves individual binds and bundle copies. Keep the hot array out of
+// State: a submission moves that state into its flight by value.
+struct FedTableSrvCache {
+    entries: Option<Box<[FedTableSrvEntry; 256]>>,
+    // A conflicting bind must not consume a new dynamic slot every time.
+    spill: crate::host::FastMap<FedKey, (u32, u32)>,
+    epoch: u16,
+}
+
+impl Default for FedTableSrvCache {
+    fn default() -> Self {
+        Self { entries: None, spill: Default::default(), epoch: 1 }
+    }
+}
+
+impl FedTableSrvCache {
+    #[inline]
+    fn index((heap, at, len): FedKey) -> usize {
+        let key = at ^ (heap as u64).rotate_left(23) ^ u64::from(len).rotate_left(41);
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
+    }
+
+    #[inline]
+    fn get(&self, key: FedKey) -> Option<(u32, u32)> {
+        let e = &self.entries.as_ref()?[Self::index(key)];
+        if e.epoch != self.epoch {
+            return None;
+        }
+        if (e.heap, e.at, e.len) == key {
+            return Some((e.slot, e.bias));
+        }
+        self.spill.get(&key).copied()
+    }
+
+    #[inline]
+    fn insert(&mut self, key: FedKey, slot: u32, bias: u32) {
+        let (heap, at, len) = key;
+        let entries = self.entries.get_or_insert_with(|| Box::new([FedTableSrvEntry::default(); 256]));
+        let e = &mut entries[Self::index(key)];
+        if e.epoch == self.epoch && (e.heap, e.at, e.len) != key {
+            self.spill.insert((e.heap, e.at, e.len), (e.slot, e.bias));
+        }
+        *e = FedTableSrvEntry { heap, at, len, slot, bias, epoch: self.epoch };
+    }
+
+    fn clear(&mut self) {
+        self.spill.clear();
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            if let Some(entries) = &mut self.entries {
+                entries.fill(FedTableSrvEntry::default());
+            }
+            self.epoch = 1;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BundleCopy {
+    hash: u64,
+    heap: usize,
+    uav: bool,
+    first: u32,
+    offset: usize,
+    len: usize,
+}
+
+#[derive(Default)]
+struct FlatBundleCache {
+    pool: Vec<u32>,
+    copies: Vec<BundleCopy>,
+    // (generation, index in copies). Dense metadata also bounds subrange scans.
+    buckets: Vec<(u32, usize)>,
+    generation: u32,
+}
+
+impl FlatBundleCache {
+    fn clear(&mut self) {
+        self.pool.clear();
+        self.copies.clear();
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.buckets.fill((0, 0));
+            self.generation = 1;
+        }
+    }
+
+    #[inline]
+    fn hash(heap: usize, uav: bool, slots: &[u32]) -> u64 {
+        let mut h = (heap as u64).rotate_left(21) ^ u64::from(uav);
+        for &slot in slots {
+            h = (h ^ u64::from(slot)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        h ^ (h >> 32)
+    }
+
+    fn lookup(&self, hash: u64, heap: usize, uav: bool, slots: &[u32]) -> Option<u32> {
+        if self.copies.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut i = hash as usize & mask;
+        while self.buckets[i].0 == self.generation {
+            let idx = self.buckets[i].1;
+            let c = self.copies[idx];
+            if c.hash == hash && c.heap == heap && c.uav == uav && c.len == slots.len()
+                && self.pool[c.offset..c.offset + c.len] == *slots
+            {
+                return Some(c.first);
+            }
+            i = (i + 1) & mask;
+        }
+        static SUBRANGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if slots.is_empty() || self.copies.len() > 32
+            || !*SUBRANGES.get_or_init(|| opt_flag("LARP_BUNDLE_SUBRANGES"))
+        {
+            return None;
+        }
+        self.copies.iter().filter_map(|c| {
+            if c.heap != heap || c.uav != uav || c.len <= slots.len() {
+                return None;
+            }
+            let at = self.pool[c.offset..c.offset + c.len].windows(slots.len()).position(|part| part == slots)?;
+            c.first.checked_add(at as u32)
+        }).min()
+    }
+
+    fn place(&mut self, idx: usize) {
+        let mask = self.buckets.len() - 1;
+        let mut i = self.copies[idx].hash as usize & mask;
+        while self.buckets[i].0 == self.generation {
+            i = (i + 1) & mask;
+        }
+        self.buckets[i] = (self.generation, idx);
+    }
+
+    fn insert(&mut self, hash: u64, heap: usize, uav: bool, slots: &[u32], first: u32) {
+        if self.copies.len() * 4 >= self.buckets.len() * 3 {
+            self.generation = 1;
+            self.buckets = vec![(0, 0); (self.buckets.len() * 2).max(256)];
+            for i in 0..self.copies.len() {
+                self.place(i);
+            }
+        }
+        self.copies.push(BundleCopy { hash, heap, uav, first, offset: self.pool.len(), len: slots.len() });
+        self.pool.extend_from_slice(slots);
+        self.place(self.copies.len() - 1);
+    }
+}
+
 /// What one title list has set, and what its host list was last given.
 #[derive(Default)]
 pub(crate) struct State {
@@ -744,7 +907,7 @@ pub(crate) struct State {
     fed_pad_gpu_cache: crate::host::FastMap<(u64, u32, u32), u64>,
     /// Per-list cache of dynamic `HostHeap` `(slot, bias)` descriptors for Tier-3
     /// fed-heap raw table SRVs keyed by `(heap_key, title_addr, view_len)`.
-    fed_table_srv_cache: crate::host::FastMap<(usize, u64, u32), (u32, u32)>,
+    fed_table_srv_cache: FedTableSrvCache,
     /// `(list_id, refresh_epoch, stage_seq, objects_emptied, stage_moved)` for
     /// `table_srv_slot_cache`.
     table_srv_cache_key: (u64, u64, u64, u64, u64),
@@ -757,7 +920,7 @@ pub(crate) struct State {
     /// source slots of a bundle's views in order, then the heap's key, to
     /// the first of the consecutive dynamic slots they were copied to.
     /// Emptied when the state's dynamic slots are given back (a reset).
-    bundle_cache: crate::host::FastMap<Vec<u32>, u32>,
+    bundle_cache: FlatBundleCache,
     /// The dynamic slots bundles are cut from ([`State::bundle_run`]).
     bundle_slots: SingleSlots,
     /// A bundle's source slots, while it is bound.
@@ -7882,45 +8045,36 @@ impl State {
             return Some(first);
         }
         let first = if all {
-            slots.push(heap_key as u32);
-            slots.push(((heap_key as u64 >> 32) as u32) ^ if kind == ResourceType::Uav { 0x8000_0000 } else { 0 });
-            // A shorter table may start in the middle of an earlier
-            // immutable copy. Match the full heap/kind tag and every slot
-            // (including holes). Bound the scan even after a busy list.
-            static SUBRANGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            let cached = self.bundle_cache.get(slots.as_slice()).copied().or_else(|| {
-                if count == 0 || self.bundle_cache.capacity() > 32
-                    || !*SUBRANGES.get_or_init(|| opt_flag("LARP_BUNDLE_SUBRANGES"))
-                {
-                    return None;
-                }
-                self.bundle_cache.iter().filter_map(|(key, &first)| {
-                    if key.len() <= slots.len() || !key.ends_with(&slots[count..]) {
-                        return None;
-                    }
-                    let offset = key[..key.len() - 2].windows(count)
-                        .position(|part| part == &slots[..count])?;
-                    first.checked_add(offset as u32)
-                }).min()
-            });
-            match cached {
-                Some(first) => {
-                    inc_promoted_more(BUNDLE_HIT, 1);
-                    Some(first)
-                }
-                None => self.bundle_run(heap_key, host, count as u32).map(|first| {
-                    host.copy_bundle(first, &slots[..count]);
-                    inc_promoted_more(BUNDLE_MADE, 1);
-                    inc_promoted_more(BUNDLE_VIEWS, count as u64);
-                    self.bundle_cache.insert(slots.clone(), first);
-                    first
-                }),
-            }
+            self.finish_bundle(&slots, heap_key, kind, |state, sources| {
+                let first = state.bundle_run(heap_key, host, count as u32)?;
+                host.copy_bundle(first, sources);
+                Some(first)
+            })
         } else {
             None
         };
         self.bundle_scratch = slots;
         first
+    }
+
+    fn finish_bundle(
+        &mut self,
+        slots: &[u32],
+        heap_key: usize,
+        kind: ResourceType,
+        copy: impl FnOnce(&mut Self, &[u32]) -> Option<u32>,
+    ) -> Option<u32> {
+        let uav = kind == ResourceType::Uav;
+        let hash = FlatBundleCache::hash(heap_key, uav, slots);
+        if let Some(first) = self.bundle_cache.lookup(hash, heap_key, uav, slots) {
+            inc_promoted_more(BUNDLE_HIT, 1);
+            return Some(first);
+        }
+        let first = copy(self, slots)?;
+        inc_promoted_more(BUNDLE_MADE, 1);
+        inc_promoted_more(BUNDLE_VIEWS, slots.len() as u64);
+        self.bundle_cache.insert(hash, heap_key, uav, slots, first);
+        Some(first)
     }
 
     /// The bound host sampler heap's handle at sampler `first` of the
@@ -8057,7 +8211,7 @@ impl State {
                 return Some((slot, 0));
             }
             let fed_key = (heap_key, at, len);
-            if let Some(&(slot, bias)) = self.fed_table_srv_cache.get(&fed_key) {
+            if let Some((slot, bias)) = self.fed_table_srv_cache.get(fed_key) {
                 inc_promoted_table_srv(0);
                 return Some((slot, bias));
             }
@@ -8069,7 +8223,7 @@ impl State {
                     hold_fed_once(&mut self.fed_held, list, copy, at, avail, Who::TableSrv);
                     let slot = self.single(heap_key, host)?;
                     host.raw_at(slot, &copy.buffer, offset - u64::from(bias), avail + u64::from(bias));
-                    self.fed_table_srv_cache.insert(fed_key, (slot, bias));
+                    self.fed_table_srv_cache.insert(fed_key, slot, bias);
                     inc_promoted_table_srv(1);
                     return Some((slot, bias));
                 }
@@ -9766,6 +9920,9 @@ impl State {
 
     #[cold]
     fn rollback_table_slots(&mut self, singles: SingleSlots, bundle_slots: SingleSlots, dynamic: usize, held: usize) {
+        // Both caches can name slots about to be returned or overwritten.
+        self.fed_table_srv_cache.clear();
+        self.bundle_cache.clear();
         // Before the first refill, any new slots came from the unused
         // tail of the previous batch. Later batches belong wholly to us.
         let batches = &self.dynamic[dynamic..];
@@ -11393,6 +11550,65 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn fed_slots_survive_collisions_but_not_generation_wrap() {
+        let mut cache = FedTableSrvCache::default();
+        let key = (7, 0x1004, 64);
+        let conflict = (1..=1024u64).map(|i| (7, key.1 + i * 16, 64))
+            .find(|&other| FedTableSrvCache::index(other) == FedTableSrvCache::index(key)).unwrap();
+        cache.insert(key, 9, 4);
+        cache.insert(conflict, 11, 8);
+        assert_eq!(cache.get(key), Some((9, 4)));
+        assert_eq!(cache.get(conflict), Some((11, 8)));
+        assert_eq!(cache.get((8, key.1, 64)), None);
+        assert_eq!(cache.get((7, key.1, 128)), None);
+        cache.epoch = u16::MAX;
+        cache.clear();
+        assert_eq!(cache.get(conflict), None);
+        cache.insert(conflict, 17, 0);
+        assert_eq!(cache.get(key), None);
+    }
+
+    #[test]
+    fn immutable_bundle_copies_compare_full_keys_after_growth_and_wrap() {
+        let mut flat = FlatBundleCache::default();
+        // Force the same hash through multiple growths.
+        for i in 0..400 {
+            flat.insert(17, 7, false, &[i, 55], 500 + i);
+        }
+        for i in 0..400 {
+            assert_eq!(flat.lookup(17, 7, false, &[i, 55]), Some(500 + i));
+        }
+        assert_eq!(flat.lookup(17, 8, false, &[1, 55]), None);
+        assert_eq!(flat.lookup(17, 7, true, &[1, 55]), None);
+        assert_eq!(flat.lookup(17, 7, false, &[55, 1]), None);
+        flat.generation = u32::MAX;
+        flat.clear();
+        flat.insert(17, 7, false, &[1, 54], 85);
+        assert_eq!(flat.lookup(17, 7, false, &[1, 55]), None);
+    }
+
+    #[test]
+    fn rollback_and_reset_invalidate_both_promoted_caches() {
+        let mut state = State::default();
+        let key = (7, 0x1004, 64);
+        let slots = &[9, 12, 9];
+        for first in [50, 70] {
+            assert_eq!(state.fed_table_srv_cache.get(key), None);
+            state.fed_table_srv_cache.insert(key, 9, 4);
+            assert_eq!(state.finish_bundle(slots, 7, ResourceType::Srv, |_, _| Some(first)), Some(first));
+            assert_eq!(state.finish_bundle(slots, 7, ResourceType::Srv, |_, _| panic!("duplicate copy")), Some(first));
+            assert_eq!(state.finish_bundle(slots, 7, ResourceType::Uav, |_, _| None), None);
+            if first == 50 {
+                assert!(state.try_table_slots(|_| None).is_none());
+            } else {
+                state.reset(std::ptr::null());
+            }
+        }
+        assert_eq!(state.fed_table_srv_cache.get(key), None);
+        assert_eq!(state.finish_bundle(slots, 7, ResourceType::Srv, |_, _| None), None);
+    }
 
     #[test]
     fn promoted_texture_write_refreshes_only_texture_readiness_and_keeps_both_slots() {
