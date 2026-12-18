@@ -76,6 +76,18 @@ in the render-phase line for actual admissions, not just plan size.
 
 Four streaming slots per worker are reserved for idle compilation after
 ray tracing begins. Newly drawn materials take priority over the old history.
+When that budget runs out, traversal can admit one more job every five
+seconds, up to 32 additional jobs per loading worker. This requires the
+usual smooth-frame and empty-queue checks and at least 8 GiB of physical
+and commit headroom. Time spent in a slowdown cannot accumulate credits.
+
+For a matched output test, use `--render-mode 960p` with `--output 1080p`
+then `--output 1440p`. Both request 1712×960 after alignment, and both
+use traversal with CrossArch `--play --learn-stalls`. Keep `--real-frames`
+for both. To test MetalFX interpolation separately omit `--real-frames`
+on the 1440p run. The 960p preset disables fallback to MVFG; check the
+actual generated present count and time real frames separately.
+
 To evaluate candidate selection offline, run the ignored `adaptive::tests::replay`
 with `VODKA_REPLAY_DIR` pointing to a private copy of the earlier creation
 and shader lists, `drawn-pipelines.txt` extended through the test drive,

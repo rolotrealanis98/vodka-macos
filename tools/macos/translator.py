@@ -18,7 +18,12 @@ from rates import plain_line
 ROOT = setup.ROOT
 HOME = setup.HOME
 PROFILE = "macdev"
-RENDER_SCALES = {**setup.RENDER_SCALES, "900p": "0.83333333"}  # 1600x896 on the 16-pixel grid
+OUTPUT_SIZES = {**setup.OUTPUT_SIZES, "1440p": "2560x1440"}
+# Both 960p profiles round to 1712x960 on the same 16-pixel tile grid.
+RENDER_SCALES = {
+    "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889"},
+    "1440p": {"960p": "0.66666667"},
+}
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
 CROSS = "crossarch"
 DLL = "libcrossarchitecture.dll"
@@ -172,10 +177,10 @@ def main(argv=None):
     parser.add_argument("translator", choices=("rosetta", CROSS))
     parser.add_argument("--wine", help="Wine root, bin/wine, MetalSharp Wine or CrossOver application")
     parser.add_argument("--gptk", help="GPTK 4 beta 4 redist/lib or containing directory")
-    parser.add_argument("--output", choices=tuple(setup.OUTPUT_SIZES), default="720p",
-                        help="Series S output size (defaults to 1280x720 internal)")
-    parser.add_argument("--render-mode", choices=tuple(RENDER_SCALES),
-                        help="override the internal render scale for 1080p output")
+    parser.add_argument("--output", choices=tuple(OUTPUT_SIZES), default="720p",
+                        help="Series S output size (1440p requires --render-mode 960p)")
+    parser.add_argument("--render-mode", choices=tuple(RENDER_SCALES["1080p"]),
+                        help="select the internal render scale for 1080p or 1440p output")
     parser.add_argument("--learn-stalls", action="store_true",
                         help="prioritize slow material variants and recover cached draws during play startup")
     parser.add_argument("--vsync", action="store_true",
@@ -199,8 +204,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.learn_stalls and (not args.play or args.prewarm):
         parser.error("--learn-stalls requires selective --play without --prewarm")
-    if args.render_mode and args.output != "1080p":
-        parser.error("--render-mode requires --output 1080p")
+    if args.output == "1440p" and args.render_mode != "960p":
+        parser.error("--output 1440p requires --render-mode 960p")
+    if args.render_mode and args.render_mode not in RENDER_SCALES.get(args.output, {}):
+        parser.error("unsupported render mode for this output size")
     if args.prewarm and not (args.play or args.run):
         parser.error("--prewarm requires --play or --run")
     history = None
@@ -254,10 +261,13 @@ def main(argv=None):
     if args.run and args.prewarm:
         overrides.update(LARP_LAZY_PIPELINES="1", LARP_MACOS_OVERLAP_PREWARM="extended")
     if args.output != "720p":
-        overrides.update(LARP_RESOLUTION=setup.OUTPUT_SIZES[args.output],
-                         LARP_UPSCALER_SCALE=setup.SERIES_S_SCALES[args.output])
-    if args.render_mode:
-        overrides["LARP_UPSCALER_SCALE"] = RENDER_SCALES[args.render_mode]
+        scale = (RENDER_SCALES[args.output][args.render_mode] if args.render_mode
+                 else setup.SERIES_S_SCALES[args.output])
+        overrides.update(LARP_RESOLUTION=OUTPUT_SIZES[args.output], LARP_UPSCALER_SCALE=scale)
+    if args.render_mode == "960p":
+        overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
+        if not args.real_frames:
+            overrides["LARP_MVFG_FALLBACK"] = "0"
     if args.vsync:
         overrides.update(LARP_VSYNC="1", LARP_NO_TEARING="1")
     if launch:
@@ -336,7 +346,7 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
-                if arm and args.render_mode == "native" and args.real_frames:
+                if arm and (args.render_mode == "960p" or (args.render_mode == "native" and args.real_frames)):
                     env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
                 if previous:

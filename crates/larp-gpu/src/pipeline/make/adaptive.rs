@@ -293,6 +293,8 @@ impl Predictor {
 struct Plan {
     traversal: VecDeque<Arc<Pending>>,
     idle_reserve: usize,
+    last_idle: Option<Instant>,
+    extra_idle: usize,
     // Variants of newly encountered materials take precedence in play.
     siblings: HashMap<u64, Vec<Arc<Pending>>>,
     recent: VecDeque<Arc<Pending>>,
@@ -310,6 +312,22 @@ struct Plan {
 }
 
 impl Plan {
+    // Once loading's shared budget is gone, allow a single fresh prediction
+    // every five seconds of wall time. Never bank unused slots during dips.
+    fn idle_available(&self, now: Instant) -> bool {
+        self.remaining != 0 || (self.extra_idle != 0
+            && self.last_idle.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(5)))
+    }
+
+    fn charge_idle(&mut self, now: Instant) {
+        self.last_idle = Some(now);
+        if self.remaining > 0 {
+            self.remaining -= 1;
+        } else {
+            self.extra_idle = self.extra_idle.saturating_sub(1);
+        }
+    }
+
     fn charge_ranked(&mut self) {
         if self.remaining > self.idle_reserve {
             self.remaining -= 1;
@@ -520,6 +538,7 @@ pub(super) fn prepare() -> usize {
     }
     if traversal {
         plan.idle_reserve = slots * 4;
+        plan.extra_idle = slots * 32;
         plan.traversal = traversal_candidates(&ranked, slots, |(_, _, p, matched)| matched.then(|| p.clone()));
         tracing::info!(candidates = plan.traversal.len(), idle_reserve = plan.idle_reserve,
             "pipelines: traversal loading plan");
@@ -883,7 +902,11 @@ pub(super) fn idle_tick(mut request: Option<&mut live::Request>) {
     let Some(plan) = PLAN.get() else { return };
     let mut plan = plan.lock().unwrap_or_else(|e| e.into_inner());
     let traversal = plan.idle_reserve > 0;
-    if !manual && (plan.remaining == 0 || (traversal && !crate::rt::MAC_DXR_STARTED.load(Ordering::Relaxed))) {
+    let now = Instant::now();
+    if !manual && (!plan.idle_available(now) || (traversal && !crate::rt::MAC_DXR_STARTED.load(Ordering::Relaxed))) {
+        return;
+    }
+    if plan.remaining == 0 && !manual && !room_for_predictions(true, avail_memory_headroom()) {
         return;
     }
     let draws = std::mem::take(&mut *FIRST_DRAWS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -893,7 +916,17 @@ pub(super) fn idle_tick(mut request: Option<&mut live::Request>) {
         }
         for id in Stages::of(&p).ids() {
             if let Some(group) = plan.siblings.remove(&id) {
-                plan.recent.extend(group.into_iter().filter(|p| !traversal || eligible(p)).take(8));
+                let jobs = group.into_iter().filter(|p| !traversal || eligible(p)).take(8);
+                if traversal {
+                    // A long drive can produce more leads than idle slots.
+                    // Favor the current area and discard stale predictions.
+                    for job in jobs {
+                        plan.recent.push_front(job);
+                    }
+                    plan.recent.truncate(128);
+                } else {
+                    plan.recent.extend(jobs);
+                }
             }
         }
     }
@@ -905,8 +938,11 @@ pub(super) fn idle_tick(mut request: Option<&mut live::Request>) {
             }
             p.mark_preload_drawn();
             if enqueue(&p, QUEUED) {
-                plan.remaining = plan.remaining.saturating_sub(1);
-                if traversal && plan.remaining < plan.idle_reserve && plan.remaining.is_multiple_of(16) {
+                let extended = plan.remaining == 0;
+                plan.charge_idle(now);
+                if traversal && extended && plan.extra_idle.is_multiple_of(16) {
+                    tracing::info!(remaining = plan.extra_idle, "pipelines: sustained idle budget");
+                } else if traversal && !extended && plan.remaining < plan.idle_reserve && plan.remaining.is_multiple_of(16) {
                     tracing::info!(remaining = plan.remaining, "pipelines: traversal idle budget");
                 }
                 if manual && let Some(r) = request {
@@ -938,6 +974,23 @@ mod tests {
         }
         assert_eq!(predictor.states.len(), MAX_CACHED_STATES);
         assert_eq!(predictor.state_hint(first), expected);
+    }
+
+    #[test]
+    fn sustained_idle_has_no_catch_up_burst_or_unbounded_refill() {
+        let start = Instant::now();
+        let mut plan = Plan { remaining: 1, extra_idle: 2, ..Plan::default() };
+        plan.charge_idle(start);
+        assert!(!plan.idle_available(start + Duration::from_secs(4)));
+        let resumed = start + Duration::from_secs(180);
+        assert!(plan.idle_available(resumed));
+        plan.charge_idle(resumed);
+        assert!(!plan.idle_available(resumed));
+        let next = resumed + Duration::from_secs(5);
+        assert!(plan.idle_available(next));
+        plan.charge_idle(next);
+        assert!(!plan.idle_available(next + Duration::from_secs(180)));
+        assert!(!Plan::default().idle_available(start));
     }
 
     #[test]

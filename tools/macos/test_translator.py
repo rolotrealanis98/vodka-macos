@@ -218,6 +218,23 @@ class Comparison(unittest.TestCase):
             self.assertEqual(native["LARP_UPSCALER_SCALE"], "1.0")
             self.assertEqual(native["LARP_FRAME_GENERATION"], "off")
             self.assertEqual(native["LARP_DATA_DIR"], smooth["LARP_DATA_DIR"])
+            for output, size in [("1080p", "1920x1080"), ("1440p", "2560x1440")]:
+                matched = [*args, "--output", output, "--render-mode", "960p", "--learn-stalls"]
+                t.main([*matched, "--real-frames"])
+                trial = run.call_args.kwargs["env"]
+                self.assertEqual(trial["LARP_RESOLUTION"], size)
+                scale = float(trial["LARP_UPSCALER_SCALE"])
+                self.assertEqual([round(int(n)*scale/16)*16 for n in size.split("x")], [1712, 960])
+                self.assertEqual(trial["LARP_DATA_DIR"], native["LARP_DATA_DIR"])
+                self.assertEqual(trial["LARP_FRAME_GENERATION"], "off")
+                self.assertEqual(trial["LARP_MACOS_PREWARM"], "traversal")
+            t.main(matched)
+            fg = run.call_args.kwargs["env"]
+            self.assertEqual(fg["LARP_FRAME_GENERATION"], "2x")
+            self.assertEqual(fg["LARP_MVFG_FALLBACK"], "0")
+            self.assertEqual(fg["LARP_UPSCALER_SCALE"], trial["LARP_UPSCALER_SCALE"])
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                t.main([*args, "--output", "1440p", "--render-mode", "native"])
             self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--render-mode", "ultra-quality"])
