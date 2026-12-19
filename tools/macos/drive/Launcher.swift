@@ -157,6 +157,14 @@ struct Launcher: View {
     var tuning: some View {
         VStack(alignment:.leading,spacing:12) {
             setting("Persistent pipeline cache",$session.config.cache)
+            HStack {
+                Text("Texture cache")
+                Spacer()
+                Picker("Texture cache",selection:$session.config.textureCacheGB) {
+                    Text("Auto").tag(nil as Int?)
+                    ForEach([2,4,8],id:\.self) { Text("\($0) GB").tag(Optional($0)) }
+                }.labelsHidden().pickerStyle(.menu)
+            }.help("Maximum memory for reusing textures after they leave view. The game can release them under memory pressure.")
             setting("Early GPU fence probe",$session.config.fence)
             setting("Narrow destination barriers",$session.config.barrier)
             setting("Reuse HUD across frames",Binding(get:{config.generated && config.hud},set:{session.config.hud = $0})).disabled(!config.generated)
@@ -243,6 +251,15 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if args.last == "--verify" {
+            let hd = Configuration(19)
+            var baseline = Configuration(17)
+            baseline.soft = false
+            let legacy = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(baseline))
+            precondition(legacy.textureCacheGB == nil && !legacy.arguments("--play").contains("--texture-cache-gb"))
+            baseline.textureCacheGB = 4
+            precondition(hd == baseline && hd.arguments("--play").joined(separator:" ").contains("--texture-cache-gb 4"))
+            let savedHD = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(hd))
+            precondition(savedHD == hd)
             var trial = Configuration(17)
             precondition(trial.fps == 40 && !trial.generated && trial.renderMode == "960p")
             trial.fps = 60
@@ -263,7 +280,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(config.preset == n)
                 let args = config.arguments("--play")
                 precondition(args.suffix(2) == ["--play","--learn-stalls"])
-                let p = command(config.arguments("--check",options:n == 16 ? full : PlayOptions()))
+                let p = command(config.arguments("--check",options:[16,19].contains(n) ? full : PlayOptions()))
                 try p.run(); p.waitUntilExit()
                 guard p.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
             }

@@ -199,6 +199,8 @@ def main(argv=None):
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
     parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp 16 classic pipeline caching")
+    parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8),
+                        help="ceiling in GiB for reusing released textures (default: automatic)")
     parser.add_argument("--compact-hud", action="store_true", help="try the shared SDR HUD pass at 1440p")
     parser.add_argument("--fsr4", choices=setup.FSR4_MODES)
     parser.add_argument("--fsr4-src", type=Path, help="trusted fsr4-native-macos source checkout")
@@ -300,6 +302,8 @@ def main(argv=None):
         overrides["LARP_MACOS_BARRIER_AFTER"] = "1"
     if args.pipeline_cache:
         overrides["METALSHARP_PIPELINE_CACHE"] = "1"
+    if args.texture_cache_gb:
+        overrides["LARP_KEPT_MIPS_MB"] = str(args.texture_cache_gb * 1024)
     if args.compact_hud:
         overrides["LARP_MACOS_COMPOSITE"] = "compact"
     if args.fsr4 and args.fsr4 != "off":

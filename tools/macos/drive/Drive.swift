@@ -13,7 +13,8 @@ let lock = profile.appendingPathComponent("launch.lock")
 let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
-             "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p"]
+             "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
+             "Performance HD"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -32,6 +33,7 @@ struct Configuration: Codable, Equatable {
     var frames = true, soft = true, lines = true, cache = true
     var vsync = false, fence = false, barrier = false, hud = false
     var diagnostics = "Off"
+    var textureCacheGB: Int?
     // Older saved profiles omit this field. Missing means the original 30 FPS.
     private var cap: Int?
     var fps: Int {
@@ -45,17 +47,17 @@ struct Configuration: Codable, Equatable {
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
-        // The two performance trials use the same real-frame settings as Line smoothing.
         let number = preset == 16 ? 8 : preset >= 17 ? 7 : preset
         if preset >= 17 {
-            output = preset == 17 ? Self.performanceOutput : Self.fastOutput
+            output = preset == 18 ? Self.fastOutput : Self.performanceOutput
             cap = 40
         }
         if preset == 16 { output = Self.balancedOutput }
         else if number == 1 { output = "Native" }
         else if [14,15].contains(number) { output = "FSR 4" }
         frames = [3,6,8,11,12,13,14].contains(number)
-        soft = number >= 5
+        soft = number >= 5 && preset != 19
+        if preset == 19 { textureCacheGB = 4 }
         lines = [7,8,11,12,13,14,15].contains(number)
         fence = number == 11
         barrier = number == 12
@@ -89,6 +91,7 @@ struct Configuration: Codable, Equatable {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
                  "--output",outputSize,"--render-mode",renderMode,"--fps",String(fps)]
         if cache { a.append("--pipeline-cache") }
+        if let textureCacheGB { a += ["--texture-cache-gb", String(textureCacheGB)] }
         if !generated { a.append("--real-frames") }
         if soft { a.append("--soft-textures") }
         if lines && !native { a.append("--line-aa") }
@@ -188,7 +191,7 @@ func gameRunning() throws -> Bool {
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 17 : 8) }
+        } else { config = Configuration(preview ? 19 : 8) }
     }
     func run(_ action: String) {
         guard !busy else { return }
