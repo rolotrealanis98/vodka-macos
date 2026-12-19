@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import subprocess
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -266,6 +267,23 @@ class Comparison(unittest.TestCase):
                 t.main([*args, "--soft-textures", "--fine-textures"])
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--texture-cache-gb", "64"])
+            for display, output, mode, expected in [
+                ((1728, 1117), "1920x1200", "1008p", [1616, 1008]),
+                ((1728, 1117), "1920x1200", "1080p", [1728, 1088]),
+                ((1728, 1117), "1920x1200", "native", [1920, 1200]),
+                ((1920, 1080), "1920x1080", "1080p", [1920, 1080]),
+            ]:
+                with patch.object(t.setup, "main_display_size", return_value=display):
+                    t.main([*args, "--fullscreen", "--output", "1080p", "--render-mode", mode,
+                            "--real-frames", "--fps", "40", "--line-aa", "--fine-textures",
+                            "--texture-cache-gb", "16", "--learn-stalls"])
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["LARP_RESOLUTION"], output)
+                scale, = struct.unpack("f", struct.pack("f", float(env["LARP_UPSCALER_SCALE"])))
+                grid = 1 if scale == 1 else 16
+                self.assertEqual([int(int(n)*scale/grid + 0.5)*grid for n in output.split("x")], expected)
+                self.assertEqual(env["LARP_MACOS_PREWARM"], "traversal")
+                self.assertNotIn("LARP_MACOS_EXACT_1080P", env)
             for mode, fps, size in [("960p", "40", [1712,960]), ("quality", "40", [1280,720]),
                                     ("960p", "60", [1712,960])]:
                 t.main([*args, "--output", "1080p", "--render-mode", mode, "--real-frames",

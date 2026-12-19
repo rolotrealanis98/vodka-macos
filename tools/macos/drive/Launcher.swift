@@ -48,7 +48,7 @@ struct Launcher: View {
                         Image(systemName:"steeringwheel").font(.system(size:25)).foregroundStyle(coral)
                         VStack(alignment:.leading,spacing:3) {
                             Text(session.currentName ?? config.title).font(.headline).lineLimit(1)
-                            Text(config.summary).foregroundStyle(muted)
+                            Text(config.summary(tall:session.tall)).foregroundStyle(muted)
                         }
                         Spacer()
                         Image(systemName:"chevron.up.chevron.down")
@@ -92,9 +92,11 @@ struct Launcher: View {
     var graphics: some View {
         VStack(alignment:.leading,spacing:12) {
             HStack { Text("Upscaling"); Spacer(); Picker("Upscaling",selection:$session.config.output) {
-                ForEach(Configuration.outputs,id:\.self) { Text($0) }
+                ForEach(Configuration.outputs,id:\.self) { output in
+                    Text(session.tall ? output.replacingOccurrences(of:"→ 1080p",with:"→ 1200p") : output).tag(output)
+                }
             }.labelsHidden().pickerStyle(.menu) }
-            Text(config.resolution)
+            Text(config.resolution(tall:session.tall))
                 .font(.callout.monospacedDigit()).foregroundStyle(muted)
             Divider()
             HStack {
@@ -268,6 +270,11 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(savedHD == hd)
             var plus = Configuration(20)
             let plusArgs = plus.arguments("--play")
+            for (preset, mode) in [(21,"1008p"), (22,"1080p")] {
+                var expected = plusArgs
+                expected[expected.firstIndex(of:"--render-mode")! + 1] = mode
+                precondition(Configuration(preset).arguments("--play") == expected)
+            }
             precondition(plusArgs.contains("--fine-textures") && !plusArgs.contains("--soft-textures"))
             precondition(plusArgs.contains("--real-frames") && plus.textureCacheGB == 16)
             let savedPlus = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(plus))
@@ -295,7 +302,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(config.preset == n)
                 let args = config.arguments("--play")
                 precondition(args.suffix(2) == ["--play","--learn-stalls"])
-                let p = command(config.arguments("--check",options:[16,19,20].contains(n) ? full : PlayOptions()))
+                let p = command(config.arguments("--check",options:n == 16 || n >= 19 ? full : PlayOptions()))
                 try p.run(); p.waitUntilExit()
                 guard p.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
             }

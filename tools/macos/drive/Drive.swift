@@ -14,7 +14,7 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
-             "Performance HD", "Performance HD+"]
+             "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -55,7 +55,9 @@ struct Configuration: Codable, Equatable {
     static let balancedOutput = "MetalFX · 960p"
     static let performanceOutput = "960p → 1080p"
     static let fastOutput = "720p → 1080p"
-    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4", performanceOutput, fastOutput]
+    static let fineOutput = "1008p → 1080p"
+    static let fullOutput = "MetalFX · 1080p"
+    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4", fullOutput, fineOutput, performanceOutput, fastOutput]
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
@@ -70,9 +72,11 @@ struct Configuration: Codable, Equatable {
         frames = [3,6,8,11,12,13,14].contains(number)
         soft = number >= 5 && preset != 19
         if preset == 19 { textureCacheGB = 4 }
-        if preset == 20 {
+        if preset >= 20 {
             detail = .fine
             textureCacheGB = 16
+            if preset == 21 { output = Self.fineOutput }
+            if preset == 22 { output = Self.fullOutput }
         }
         lines = [7,8,11,12,13,14,15].contains(number)
         fence = number == 11
@@ -85,23 +89,34 @@ struct Configuration: Codable, Equatable {
     var title: String { preset.map { names[$0-1] } ?? "Custom" }
     var native: Bool { output == "Native" }
     var outputSize: String {
-        native || output == Self.performanceOutput || output == Self.fastOutput ? "1080p" : "1440p"
+        native || [Self.performanceOutput, Self.fastOutput, Self.fineOutput, Self.fullOutput].contains(output) ? "1080p" : "1440p"
     }
     var renderMode: String {
         if native { return "native" }
+        if output == Self.fineOutput { return "1008p" }
         if output == Self.fastOutput { return "quality" }
         return output == Self.balancedOutput || output == Self.performanceOutput ? "960p" : "1080p"
     }
-    var supportsJitter: Bool { renderMode == "1080p" }
-    var resolution: String {
+    var supportsJitter: Bool { renderMode == "1080p" && outputSize == "1440p" }
+    func resolution(tall: Bool) -> String {
+        if tall {
+            if native { return "1920 × 1200 native" }
+            let input = ["quality":"1152 × 720", "960p":"1536 × 960", "1008p":"1616 × 1008"][renderMode] ?? "1728 × 1088"
+            return input + (outputSize == "1080p" ? "  →  1920 × 1200" : "  →  2560 × 1600")
+        }
         if native { return "1920 × 1080 native" }
+        if output == Self.fullOutput { return "1920 × 1080  →  1920 × 1080" }
+        if renderMode == "1008p" { return "1792 × 1008  →  1920 × 1080" }
         let input = renderMode == "quality" ? "1280 × 720" : renderMode == "960p" ? "1712 × 960" : "1920 × 1080"
         return input + (outputSize == "1080p" ? "  →  1920 × 1080" : "  →  2560 × 1440")
     }
     var generated: Bool { !native && frames && diagnostics == "Off" }
-    var summary: String {
+    func summary(tall: Bool) -> String {
         let mode = !native && outputSize == "1080p" ? "MetalFX" : output
-        return "\(outputSize)  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
+        return "\(displaySize(tall: tall))  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
+    }
+    func displaySize(tall: Bool) -> String {
+        tall ? (outputSize == "1080p" ? "1200p" : "1600p") : outputSize
     }
     func arguments(_ action: String, options: PlayOptions = PlayOptions()) -> [String] {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
@@ -158,6 +173,13 @@ func gameRunning() throws -> Bool {
 }
 
 @MainActor final class Session: ObservableObject {
+    // Mirror setup.display_output for the Wine monitor below the camera housing.
+    var tall: Bool {
+        guard options.fullscreen else { return false }
+        let screen = CGMainDisplayID()
+        let aspect = Double(CGDisplayPixelsWide(screen)) / Double(CGDisplayPixelsHigh(screen))
+        return [3024.0/1964, 3456.0/2234, 1.6].contains { abs(aspect - $0) <= 0.002 * $0 }
+    }
     @Published var options: PlayOptions {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey:"playOptions") }
     }
@@ -176,7 +198,7 @@ func gameRunning() throws -> Bool {
     func saveProfile() {
         let alert = NSAlert()
         alert.messageText = "Save a custom profile"
-        alert.informativeText = config.summary
+        alert.informativeText = config.summary(tall: tall)
         let field = NSTextField(frame:NSRect(x:0,y:0,width:270,height:25))
         field.placeholderString = "Profile name"
         alert.accessoryView = field
@@ -211,7 +233,7 @@ func gameRunning() throws -> Bool {
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 20 : 8) }
+        } else { config = Configuration(preview ? 22 : 8) }
     }
     func run(_ action: String) {
         guard !busy else { return }

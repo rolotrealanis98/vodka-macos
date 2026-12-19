@@ -21,7 +21,8 @@ PROFILE = "macdev"
 OUTPUT_SIZES = {**setup.OUTPUT_SIZES, "1440p": "2560x1440"}
 # Both 960p profiles round to 1712x960 on the same 16-pixel tile grid.
 RENDER_SCALES = {
-    "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889"},
+    "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889",
+              "1008p": "0.93333333", "1080p": "1.0"},
     "1440p": {"960p": "0.66666667", "1080p": "0.75"},
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
@@ -239,7 +240,7 @@ def main(argv=None):
     if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
         parser.error("--no-play-log requires play or check without diagnostics")
     if args.temporal_test and not ((args.play or args.check) and args.real_frames and
-                                   args.render_mode == "1080p" and not args.gpu_times):
+                                   args.output == "1440p" and args.render_mode == "1080p" and not args.gpu_times):
         parser.error("--temporal-test needs 1080p to 1440p real-frame play or check without GPU profiling")
     if args.gpu_times and not (args.play or args.check):
         parser.error("--gpu-times requires --play or --check")
@@ -333,9 +334,9 @@ def main(argv=None):
         overrides["LARP_TEMPORAL_TEST"] = "1"
         if args.temporal_test == "reverse":
             overrides["LARP_DLSS_JITTER"] = "negate"
-    if args.render_mode == "1080p":
+    if args.render_mode == "1080p" and args.output == "1440p":
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
-    if args.render_mode in ("960p", "1080p"):
+    if args.render_mode in ("960p", "1008p", "1080p"):
         overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
         if not args.real_frames:
             overrides["LARP_MVFG_FALLBACK"] = "0"
@@ -346,6 +347,10 @@ def main(argv=None):
         picture = {**SETTINGS, **overrides}
         size, scale = fullscreen_output(picture["LARP_RESOLUTION"], picture["LARP_UPSCALER_SCALE"],
                                         setup.main_display_size())
+        if args.render_mode == "1080p" and size == "1920x1200":
+            # Unlike native, the 1080p preset holds its vertical budget on 16:10.
+            # 0.9 rounds down in f32, just below the 1072/1088 tile midpoint.
+            scale = "0.9000001"
         overrides.update(LARP_RESOLUTION=size, LARP_UPSCALER_SCALE=scale)
     if args.hud:
         overrides.update(LARP_PERF_OVERLAY="off" if args.hud == "metal" else args.hud,
@@ -431,7 +436,7 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
-                if arm and (args.render_mode in ("960p", "1080p") or (args.render_mode == "native" and args.real_frames)):
+                if arm and (args.render_mode in ("960p", "1008p", "1080p") or (args.render_mode == "native" and args.real_frames)):
                     env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
                 if previous:
