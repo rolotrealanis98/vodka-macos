@@ -140,7 +140,8 @@ struct Launcher: View {
                 }.buttonStyle(.plain).foregroundStyle(coral)
                     .help("Fullscreen, HUD and diagnostics off, gameplay logs off, caching and full preload on")
             }
-            setting("Borderless fullscreen",$session.options.fullscreen)
+            setting("Fullscreen",$session.options.fullscreen)
+                .help("Hide the menu bar and Dock on a single display. With multiple displays, use a borderless window.")
             HStack {
                 Text("Performance HUD")
                 Spacer()

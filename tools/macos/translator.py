@@ -96,6 +96,17 @@ def settings(home, translator, wine, lib):
     return env
 
 
+def single_display():
+    """Wine's immersive mode captures every display, including secondary screens."""
+    import ctypes
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        count = ctypes.c_uint32()
+        return cg.CGGetOnlineDisplayList(0, None, ctypes.byref(count)) == 0 and count.value == 1
+    except (OSError, AttributeError):
+        return False
+
+
 def probe(env):
     # Use the exact env.sh Wine loader and prefix that vodka.sh will use.
     # reg.exe is native on ARM64 Wine. Never change the 32-bit x86 translator.
@@ -103,6 +114,10 @@ def probe(env):
 . tools/macos/env.sh
 if [ "$VODKA_COMPARE_TRANSLATOR" = crossarch ]; then
     "$WINE" reg.exe add 'HKLM\Software\Microsoft\Wow64\amd64' /ve /t REG_SZ /d libcrossarchitecture.dll /f
+    if [ -n "${VODKA_FULLSCREEN_CAPTURE:-}" ]; then
+        "$WINE" reg.exe add 'HKCU\Software\Wine\AppDefaults\vodka.exe\Mac Driver' \
+            /v CaptureDisplaysForFullscreen /t REG_SZ /d "$VODKA_FULLSCREEN_CAPTURE" /f
+    fi
 fi
 exec "$WINE" "$1"
 '''
@@ -384,6 +399,11 @@ def main(argv=None):
     # setup.runtime stages private links without editing the selected application.
     env = settings(home, args.translator, setup.runtime(wine, lib, home=home), lib)
     env.update(overrides)
+    if arm and args.play:
+        # Set both states explicitly in the private play prefix before Wine
+        # creates the game window. Windowed launches must clear an earlier Y.
+        env["VODKA_FULLSCREEN_CAPTURE"] = "Y" if args.fullscreen and single_display() else "N"
+        print(f"Wine fullscreen display capture: {env['VODKA_FULLSCREEN_CAPTURE']}", flush=True)
     if args.thread_qos:
         print("Requesting WINE_THREAD_QOS=1 (requires Wine support)", flush=True)
     evidence = probe(env)

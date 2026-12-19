@@ -247,6 +247,7 @@ class Comparison(unittest.TestCase):
             self.assertEqual(fg["LARP_MVFG_FALLBACK"], "0")
             self.assertEqual(fg["LARP_UPSCALER_SCALE"], trial["LARP_UPSCALER_SCALE"])
             self.assertEqual(fg["LARP_FRAME_RATE"], "30")
+            self.assertEqual(fg["VODKA_FULLSCREEN_CAPTURE"], "N")
             self.assertNotIn("LARP_KEPT_MIPS_MB", fg)
             for gb in (2, 4, 8, 12, 16, 24):
                 with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
@@ -273,11 +274,14 @@ class Comparison(unittest.TestCase):
                 ((1728, 1117), "1920x1200", "native", [1920, 1200]),
                 ((1920, 1080), "1920x1080", "1080p", [1920, 1080]),
             ]:
-                with patch.object(t.setup, "main_display_size", return_value=display):
+                with patch.object(t.setup, "main_display_size", return_value=display), \
+                        patch.object(t, "single_display", return_value=display == (1728, 1117)):
                     t.main([*args, "--fullscreen", "--output", "1080p", "--render-mode", mode,
                             "--real-frames", "--fps", "40", "--line-aa", "--fine-textures",
                             "--texture-cache-gb", "16", "--learn-stalls"])
                 env = run.call_args.kwargs["env"]
+                self.assertEqual(probe.call_args.args[0]["VODKA_FULLSCREEN_CAPTURE"],
+                                 "Y" if display == (1728, 1117) else "N")
                 self.assertEqual(env["LARP_RESOLUTION"], output)
                 scale, = struct.unpack("f", struct.pack("f", float(env["LARP_UPSCALER_SCALE"])))
                 grid = 1 if scale == 1 else 16
