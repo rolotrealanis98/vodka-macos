@@ -54,6 +54,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 mod metal_interpolation;
+mod metal_pages;
 
 use super::{
     Attr, Bin, Cast, Const, Func, FxHashMap, FxHasher, Inst, MdDef, Module, Op, Term, Ty, TypeDef,
@@ -249,6 +250,8 @@ pub(crate) struct Usage {
     pub rovs: bool,
     /// A 64-bit integer, as a result or an operand.
     pub int64: bool,
+    /// Native half or i16 survives optimization in reachable code.
+    pub native16: bool,
     /// A typed load of several components from a UAV.
     pub typed_uav_loads: bool,
     /// A handle from the view heap.
@@ -2325,6 +2328,10 @@ impl Module {
             // Folding can remove the last call to an intrinsic. Its unused
             // declaration is invalid even when instruction DCE is disabled.
             self.drop_unused_functions();
+        }
+        // Run after both widening passes, including when only WIDE is selected.
+        if crate::emit::host_metal() && metal_pages::enabled() {
+            self.guard_metal_page_reads();
         }
     }
 
@@ -12996,7 +13003,11 @@ impl Module {
     pub(crate) fn usage(&self) -> Usage {
         let mut u = Usage::default();
         let reached = self.reached();
-        let wide = |ty: Ty| self.types[ty.0 as usize] == TypeDef::Int(64);
+        let note_type = |u: &mut Usage, ty: Ty| match self.types[ty.0 as usize] {
+            TypeDef::Int(64) => u.int64 = true,
+            TypeDef::Half | TypeDef::Int(16) => u.native16 = true,
+            _ => {}
+        };
         let mut call_kind = Vec::with_capacity(self.funcs.len());
         let mut annotate_id = None;
         for (idx, f) in self.funcs.iter().enumerate() {
@@ -13057,8 +13068,8 @@ impl Module {
         for (_, blk) in self.blocks.iter().enumerate().filter(|(b, _)| reached[*b]) {
             for &i in blk.phis.iter().chain(&blk.body) {
                 let inst = &self.insts[i as usize];
-                u.int64 |= wide(inst.ty);
-                for_each_operand(&inst.op, |v| u.int64 |= wide(self.type_of(v)));
+                note_type(&mut u, inst.ty);
+                for_each_operand(&inst.op, |v| note_type(&mut u, self.type_of(v)));
                 let Op::Call(f, args) = &inst.op else {
                     continue;
                 };
