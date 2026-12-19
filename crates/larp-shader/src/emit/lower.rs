@@ -19930,6 +19930,7 @@ mod s_buffer_load_tests {
 
     #[test]
     fn metal_sss_zero_cmp_flushes_subnormals() {
+        use super::int_image_load_tests::{dxil_records, emit_image_load_cs, vop1, vop2};
         // As the Burley SSS resolve passes: `v_rcp_f32` guarded by
         // `v_cmp_eq_f32 vcc, 0, v5` + `v_cndmask_b32`. On Metal, f32
         // subnormals are preserved unless compared as `|bits| < 0x0080_0000`.
