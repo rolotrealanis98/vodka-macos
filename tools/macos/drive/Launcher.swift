@@ -350,9 +350,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
-        if args.last == "--verify-runtime" {
-            let model = Session(preview:true)
-            model.run("--probe")
+        if args.count == 2 && ["--verify-runtime", "--play-saved"].contains(args[1]) {
+            let play = args[1] == "--play-saved"
+            let model = Session(preview: !play)
+            model.run(play ? "--play" : "--probe")
             while model.busy { RunLoop.main.run(until:Date().addingTimeInterval(0.1)) }
             print(model.status)
             if model.failed { exit(1) }
