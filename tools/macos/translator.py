@@ -205,6 +205,8 @@ def main(argv=None):
                         help="request MetalSharp Wine's user-initiated thread QoS for both sides of a pair")
     parser.add_argument("--real-frames", action="store_true",
                         help="disable interpolation and use the small performance panel")
+    parser.add_argument("--fps", choices=("30", "40", "60"), default="30",
+                        help="game frame-rate cap before interpolation")
     parser.add_argument("--prewarm", action="store_true",
                         help="full preparation for play; balanced preparation from a shared snapshot for a pair")
     parser.add_argument("--draw-history", type=Path, metavar="DIR",
@@ -279,6 +281,7 @@ def main(argv=None):
     # Use the same scheduling request on both sides of a comparison. Never
     # inherit WINE_THREAD_QOS or change Wine's regular launcher environment.
     overrides = {"WINE_THREAD_QOS": "1"} if args.thread_qos else {}
+    overrides["LARP_FRAME_RATE"] = args.fps
     if args.fence_probe:
         overrides["LARP_MACOS_FENCE_PROBE"] = "1"
     if args.barrier_after:

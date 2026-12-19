@@ -41,7 +41,7 @@ struct Launcher: View {
                             if config.preset == i { Label(text,systemImage:"checkmark") }
                             else { Text(text) }
                         }
-                        if [3,4,8,10,13].contains(i) { Divider() }
+                        if [3,4,8,10,13,16].contains(i) { Divider() }
                     }
                 } label: {
                     HStack(spacing:14) {
@@ -70,7 +70,7 @@ struct Launcher: View {
                         Label(session.status,systemImage:"exclamationmark.triangle").lineLimit(2)
                     }.buttonStyle(.plain).foregroundStyle(coral)
                 } else {
-                    Label(session.status.isEmpty ? "Offline   ·   Hardware RT   ·   30 FPS cap" : session.status,
+                    Label(session.status.isEmpty ? "Offline   ·   Hardware RT   ·   \(config.fps) FPS cap" : session.status,
                           systemImage:session.status.isEmpty ? "network.slash" : "info.circle")
                         .foregroundStyle(muted)
                 }
@@ -97,6 +97,13 @@ struct Launcher: View {
             Text(config.resolution)
                 .font(.callout.monospacedDigit()).foregroundStyle(muted)
             Divider()
+            HStack {
+                Text("Real FPS cap")
+                Spacer()
+                Picker("Real FPS cap",selection:$session.config.fps) {
+                    ForEach([30,40,60],id:\.self) { Text(String($0)).tag($0) }
+                }.labelsHidden().pickerStyle(.segmented).fixedSize().tint(Color(rgb:0xab4162))
+            }
             setting("MetalFX frame generation · 2×",Binding(get:{ config.generated },set:{session.config.frames = $0}))
                 .disabled(config.native || config.diagnostics != "Off")
             setting("Softer textures",$session.config.soft)
@@ -107,7 +114,7 @@ struct Launcher: View {
                 if config.native {
                     session.config.frames = false; session.config.lines = false
                     session.config.diagnostics = "Off"
-                } else if config.balanced && config.diagnostics.hasSuffix("jitter") {
+                } else if !config.supportsJitter && config.diagnostics.hasSuffix("jitter") {
                     session.config.diagnostics = "Off"
                 }
             }
@@ -156,7 +163,7 @@ struct Launcher: View {
             Divider()
             HStack { Text("Diagnostics"); Spacer(); Picker("Diagnostics",selection:$session.config.diagnostics) {
                 ForEach(Configuration.modes,id:\.self) { mode in
-                    Text(mode).disabled(config.balanced && mode.hasSuffix("jitter"))
+                    Text(mode).disabled(!config.supportsJitter && mode.hasSuffix("jitter"))
                 }
             }.labelsHidden().disabled(config.native) }
             Text("Diagnostics use real frames only. Test one change at a time for a fair comparison.")
@@ -236,6 +243,12 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if args.last == "--verify" {
+            var trial = Configuration(17)
+            precondition(trial.fps == 40 && !trial.generated && trial.renderMode == "960p")
+            trial.fps = 60
+            precondition(trial.arguments("--play").contains("60"))
+            let restored = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(trial))
+            precondition(restored == trial)
             let full = PlayOptions(fullscreen:true,hud:.metal,preload:true)
             let play = Configuration(16).arguments("--play",options:full)
             precondition(play.contains("--prewarm") && !play.contains("--learn-stalls"))

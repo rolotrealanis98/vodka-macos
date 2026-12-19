@@ -233,6 +233,17 @@ class Comparison(unittest.TestCase):
             self.assertEqual(fg["LARP_FRAME_GENERATION"], "2x")
             self.assertEqual(fg["LARP_MVFG_FALLBACK"], "0")
             self.assertEqual(fg["LARP_UPSCALER_SCALE"], trial["LARP_UPSCALER_SCALE"])
+            self.assertEqual(fg["LARP_FRAME_RATE"], "30")
+            for mode, fps, size in [("960p", "40", [1712,960]), ("quality", "40", [1280,720]),
+                                    ("960p", "60", [1712,960])]:
+                t.main([*args, "--output", "1080p", "--render-mode", mode, "--real-frames",
+                        "--fps", fps, "--line-aa", "--soft-textures", "--learn-stalls"])
+                perf = run.call_args.kwargs["env"]
+                self.assertEqual(perf["LARP_FRAME_RATE"], fps)
+                self.assertEqual(perf["LARP_FRAME_GENERATION"], "off")
+                self.assertEqual(perf["LARP_RT"], "hardware")
+                self.assertEqual(perf["LARP_RESOLUTION"], "1920x1080")
+                self.assertEqual([round(n*float(perf["LARP_UPSCALER_SCALE"])/16)*16 for n in (1920,1080)], size)
             for flags, generation in [([], "2x"), (["--real-frames"], "off")]:
                 t.main([*args, "--output", "1440p", "--render-mode", "1080p", "--no-effects", "--learn-stalls", *flags])
                 clean = run.call_args.kwargs["env"]

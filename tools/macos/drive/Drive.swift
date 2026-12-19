@@ -13,7 +13,7 @@ let lock = profile.appendingPathComponent("launch.lock")
 let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
-             "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced"]
+             "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -32,13 +32,25 @@ struct Configuration: Codable, Equatable {
     var frames = true, soft = true, lines = true, cache = true
     var vsync = false, fence = false, barrier = false, hud = false
     var diagnostics = "Off"
+    // Older saved profiles omit this field. Missing means the original 30 FPS.
+    private var cap: Int?
+    var fps: Int {
+        get { cap ?? 30 }
+        set { cap = newValue == 30 ? nil : newValue }
+    }
     static let balancedOutput = "MetalFX · 960p"
-    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4"]
+    static let performanceOutput = "960p → 1080p"
+    static let fastOutput = "720p → 1080p"
+    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4", performanceOutput, fastOutput]
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
-        // Balanced uses Drive's settings with only the internal resolution changed.
-        let number = preset == 16 ? 8 : preset
+        // The two performance trials use the same real-frame settings as Line smoothing.
+        let number = preset == 16 ? 8 : preset >= 17 ? 7 : preset
+        if preset >= 17 {
+            output = preset == 17 ? Self.performanceOutput : Self.fastOutput
+            cap = 40
+        }
         if preset == 16 { output = Self.balancedOutput }
         else if number == 1 { output = "Native" }
         else if [14,15].contains(number) { output = "FSR 4" }
@@ -54,18 +66,28 @@ struct Configuration: Codable, Equatable {
     var preset: Int? { (1...names.count).first { self == Configuration($0) } }
     var title: String { preset.map { names[$0-1] } ?? "Custom" }
     var native: Bool { output == "Native" }
-    var balanced: Bool { output == Self.balancedOutput }
+    var outputSize: String {
+        native || output == Self.performanceOutput || output == Self.fastOutput ? "1080p" : "1440p"
+    }
+    var renderMode: String {
+        if native { return "native" }
+        if output == Self.fastOutput { return "quality" }
+        return output == Self.balancedOutput || output == Self.performanceOutput ? "960p" : "1080p"
+    }
+    var supportsJitter: Bool { renderMode == "1080p" }
     var resolution: String {
         if native { return "1920 × 1080 native" }
-        return (balanced ? "1712 × 960" : "1920 × 1080") + "  →  2560 × 1440"
+        let input = renderMode == "quality" ? "1280 × 720" : renderMode == "960p" ? "1712 × 960" : "1920 × 1080"
+        return input + (outputSize == "1080p" ? "  →  1920 × 1080" : "  →  2560 × 1440")
     }
     var generated: Bool { !native && frames && diagnostics == "Off" }
     var summary: String {
-        "\(native ? "1080p" : "1440p")  ·  \(output)  ·  \(generated ? "2× frames" : "Real frames")"
+        let mode = !native && outputSize == "1080p" ? "MetalFX" : output
+        return "\(outputSize)  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
     }
     func arguments(_ action: String, options: PlayOptions = PlayOptions()) -> [String] {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
-                 "--output",native ? "1080p" : "1440p","--render-mode",native ? "native" : balanced ? "960p" : "1080p"]
+                 "--output",outputSize,"--render-mode",renderMode,"--fps",String(fps)]
         if cache { a.append("--pipeline-cache") }
         if !generated { a.append("--real-frames") }
         if soft { a.append("--soft-textures") }
@@ -82,7 +104,7 @@ struct Configuration: Codable, Equatable {
         }
         if !native && ["--play","--check"].contains(action) {
             if diagnostics == "GPU timing" { a.append("--gpu-times") }
-            if !balanced && diagnostics.hasSuffix("jitter") {
+            if supportsJitter && diagnostics.hasSuffix("jitter") {
                 a += ["--temporal-test", diagnostics == "Normal jitter" ? "normal" : "reverse"]
             }
         }
@@ -166,7 +188,7 @@ func gameRunning() throws -> Bool {
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 16 : 8) }
+        } else { config = Configuration(preview ? 17 : 8) }
     }
     func run(_ action: String) {
         guard !busy else { return }
