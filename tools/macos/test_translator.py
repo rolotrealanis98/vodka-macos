@@ -274,14 +274,13 @@ class Comparison(unittest.TestCase):
                 ((1728, 1117), "1920x1200", "native", [1920, 1200]),
                 ((1920, 1080), "1920x1080", "1080p", [1920, 1080]),
             ]:
-                with patch.object(t.setup, "main_display_size", return_value=display), \
-                        patch.object(t, "single_display", return_value=display == (1728, 1117)):
+                with patch.object(t.setup, "main_display_size", return_value=display):
                     t.main([*args, "--fullscreen", "--output", "1080p", "--render-mode", mode,
                             "--real-frames", "--fps", "40", "--line-aa", "--fine-textures",
                             "--texture-cache-gb", "24", "--learn-stalls"])
                 env = run.call_args.kwargs["env"]
-                self.assertEqual(probe.call_args.args[0]["VODKA_FULLSCREEN_CAPTURE"],
-                                 "Y" if display == (1728, 1117) else "N")
+                self.assertEqual(probe.call_args.args[0]["VODKA_FULLSCREEN_CAPTURE"], "N")
+                self.assertEqual(env["LARP_DISPLAY_MODE"], "borderless")
                 self.assertEqual(env["LARP_RESOLUTION"], output)
                 if mode == "native":
                     self.assertEqual(env["LARP_KEPT_MIPS_MB"], "24576")
