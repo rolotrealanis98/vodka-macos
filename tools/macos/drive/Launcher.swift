@@ -106,7 +106,13 @@ struct Launcher: View {
             }
             setting("MetalFX frame generation · 2×",Binding(get:{ config.generated },set:{session.config.frames = $0}))
                 .disabled(config.native || config.diagnostics != "Off")
-            setting("Softer textures",$session.config.soft)
+            HStack {
+                Text("Texture detail")
+                Spacer()
+                Picker("Texture detail",selection:$session.config.detail) {
+                    ForEach(Configuration.Detail.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().pickerStyle(.segmented).fixedSize().tint(Color(rgb:0xab4162))
+            }.help("Fine favors sharper distant textures. Choose Original or Soft if details shimmer in motion.")
             setting("Directional line smoothing",$session.config.lines).disabled(config.native)
             setting("Vertical sync",$session.config.vsync)
         }.toggleStyle(.switch).disabled(session.busy)
@@ -162,7 +168,7 @@ struct Launcher: View {
                 Spacer()
                 Picker("Texture cache",selection:$session.config.textureCacheGB) {
                     Text("Auto").tag(nil as Int?)
-                    ForEach([2,4,8],id:\.self) { Text("\($0) GB").tag(Optional($0)) }
+                    ForEach([2,4,8,12,16,24],id:\.self) { Text("\($0) GB").tag(Optional($0)) }
                 }.labelsHidden().pickerStyle(.menu)
             }.help("Maximum memory for reusing textures after they leave view. The game can release them under memory pressure.")
             setting("Early GPU fence probe",$session.config.fence)
@@ -260,6 +266,15 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(hd == baseline && hd.arguments("--play").joined(separator:" ").contains("--texture-cache-gb 4"))
             let savedHD = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(hd))
             precondition(savedHD == hd)
+            var plus = Configuration(20)
+            let plusArgs = plus.arguments("--play")
+            precondition(plusArgs.contains("--fine-textures") && !plusArgs.contains("--soft-textures"))
+            precondition(plusArgs.contains("--real-frames") && plus.textureCacheGB == 16)
+            let savedPlus = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(plus))
+            precondition(savedPlus == plus)
+            plus.detail = .original
+            plus.textureCacheGB = 4
+            precondition(plus == hd)
             var trial = Configuration(17)
             precondition(trial.fps == 40 && !trial.generated && trial.renderMode == "960p")
             trial.fps = 60
@@ -280,7 +295,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(config.preset == n)
                 let args = config.arguments("--play")
                 precondition(args.suffix(2) == ["--play","--learn-stalls"])
-                let p = command(config.arguments("--check",options:[16,19].contains(n) ? full : PlayOptions()))
+                let p = command(config.arguments("--check",options:[16,19,20].contains(n) ? full : PlayOptions()))
                 try p.run(); p.waitUntilExit()
                 guard p.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
             }

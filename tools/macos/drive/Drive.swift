@@ -14,7 +14,7 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
-             "Performance HD"]
+             "Performance HD", "Performance HD+"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -34,6 +34,18 @@ struct Configuration: Codable, Equatable {
     var vsync = false, fence = false, barrier = false, hud = false
     var diagnostics = "Off"
     var textureCacheGB: Int?
+    // Preserve the soft flag in existing saved profiles.
+    private var detailed: Bool?
+    enum Detail: String, CaseIterable {
+        case soft = "Soft", original = "Original", fine = "Fine"
+    }
+    var detail: Detail {
+        get { soft ? .soft : detailed == true ? .fine : .original }
+        set {
+            soft = newValue == .soft
+            detailed = newValue == .fine ? true : nil
+        }
+    }
     // Older saved profiles omit this field. Missing means the original 30 FPS.
     private var cap: Int?
     var fps: Int {
@@ -58,6 +70,10 @@ struct Configuration: Codable, Equatable {
         frames = [3,6,8,11,12,13,14].contains(number)
         soft = number >= 5 && preset != 19
         if preset == 19 { textureCacheGB = 4 }
+        if preset == 20 {
+            detail = .fine
+            textureCacheGB = 16
+        }
         lines = [7,8,11,12,13,14,15].contains(number)
         fence = number == 11
         barrier = number == 12
@@ -93,7 +109,11 @@ struct Configuration: Codable, Equatable {
         if cache { a.append("--pipeline-cache") }
         if let textureCacheGB { a += ["--texture-cache-gb", String(textureCacheGB)] }
         if !generated { a.append("--real-frames") }
-        if soft { a.append("--soft-textures") }
+        switch detail {
+        case .soft: a.append("--soft-textures")
+        case .fine: a.append("--fine-textures")
+        case .original: break
+        }
         if lines && !native { a.append("--line-aa") }
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
@@ -191,7 +211,7 @@ func gameRunning() throws -> Bool {
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 19 : 8) }
+        } else { config = Configuration(preview ? 20 : 8) }
     }
     func run(_ action: String) {
         guard !busy else { return }

@@ -247,17 +247,23 @@ class Comparison(unittest.TestCase):
             self.assertEqual(fg["LARP_UPSCALER_SCALE"], trial["LARP_UPSCALER_SCALE"])
             self.assertEqual(fg["LARP_FRAME_RATE"], "30")
             self.assertNotIn("LARP_KEPT_MIPS_MB", fg)
-            for gb in (2, 4, 8):
+            for gb in (2, 4, 8, 12, 16, 24):
                 with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
                     t.main([*args, "--fullscreen", "--output", "1080p", "--render-mode", "960p",
                             "--real-frames", "--fps", "40", "--line-aa", "--pipeline-cache",
-                            "--texture-cache-gb", str(gb), "--prewarm"])
+                            "--texture-cache-gb", str(gb), "--prewarm",
+                            *(["--fine-textures"] if gb == 16 else [])])
                 hd = run.call_args.kwargs["env"]
                 self.assertEqual(hd["LARP_KEPT_MIPS_MB"], str(gb * 1024))
                 self.assertEqual(hd["LARP_RESOLUTION"], "1920x1200")
                 self.assertAlmostEqual(float(hd["LARP_UPSCALER_SCALE"]), 0.8)
                 self.assertEqual(hd["LARP_FRAME_GENERATION"], "off")
-                self.assertNotIn("LARP_MIP_BIAS", hd)
+                if gb == 16:
+                    self.assertEqual(hd["LARP_MIP_BIAS"], "-0.25")
+                else:
+                    self.assertNotIn("LARP_MIP_BIAS", hd)
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                t.main([*args, "--soft-textures", "--fine-textures"])
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--texture-cache-gb", "64"])
             for mode, fps, size in [("960p", "40", [1712,960]), ("quality", "40", [1280,720]),

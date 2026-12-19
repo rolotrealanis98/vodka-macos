@@ -194,12 +194,14 @@ def main(argv=None):
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
                         help="select the internal render scale for 1080p or 1440p output")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
-    parser.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
+    texture = parser.add_mutually_exclusive_group()
+    texture.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
+    texture.add_argument("--fine-textures", action="store_true", help="favor finer texture detail with a -0.25 mip bias")
     parser.add_argument("--line-aa", action="store_true", help="smooth diagonal steps after MetalFX instead of sharpening")
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
     parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp 16 classic pipeline caching")
-    parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8),
+    parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8, 12, 16, 24),
                         help="ceiling in GiB for reusing released textures (default: automatic)")
     parser.add_argument("--compact-hud", action="store_true", help="try the shared SDR HUD pass at 1440p")
     parser.add_argument("--fsr4", choices=setup.FSR4_MODES)
@@ -323,6 +325,8 @@ def main(argv=None):
                          LARP_DARK_EDGES="off", LARP_HEAT_HAZE="off", LARP_SHARPENING="0")
     if args.soft_textures:
         overrides["LARP_MIP_BIAS"] = "0.5"
+    elif args.fine_textures:
+        overrides["LARP_MIP_BIAS"] = "-0.25"
     if args.line_aa:
         overrides.update(LARP_LINE_AA="1", LARP_SHARPENING="0", LARP_UPSCALER="dlss")
     if args.temporal_test:
