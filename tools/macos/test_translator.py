@@ -196,6 +196,7 @@ class Comparison(unittest.TestCase):
                 self.assertNotIn("LARP_MACOS_MUTE", env)
                 self.assertNotIn("VODKA_SWITCH_PAD", env)
                 self.assertEqual(env["WINE_THREAD_QOS"], "1")
+                self.assertNotIn("LARP_MACOS_FRAME_PRIORITY", env)
                 self.assertEqual((self.root/"data/save").read_bytes(), b"save")
             self.assertNotIn("LARP_MACOS_DRAW_HISTORY", env)
             history = self.root/"past session"/"pipelines"
@@ -214,8 +215,12 @@ class Comparison(unittest.TestCase):
             self.assertEqual(len(list(play.glob("play-*.log"))), 4)
             self.assertFalse((play/"data").exists())
 
-            t.main([*args, "--output", "1080p", "--render-mode", "ultra-quality", "--real-frames"])
+            t.main([*args, "--output", "1080p", "--render-mode", "ultra-quality", "--real-frames",
+                    "--thread-qos", "--frame-priority"])
             ultra = run.call_args.kwargs["env"]
+            self.assertEqual(ultra["LARP_MACOS_FRAME_PRIORITY"], "1")
+            self.assertEqual(ultra["WINE_THREAD_QOS"], "1")
+            self.assertNotIn("LARP_MACOS_FAST_WAIT", ultra)
             self.assertEqual(ultra["LARP_UPSCALER_SCALE"], "0.77")
             self.assertEqual(ultra["LARP_FRAME_GENERATION"], "off")
             self.assertEqual(ultra["LARP_MACOS_DRAW_HISTORY"], env["LARP_MACOS_DRAW_HISTORY"])

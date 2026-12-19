@@ -891,7 +891,10 @@ count and averaged 26.02 and 26.72 game FPS respectively. This test
 showed no FPS gain.
 
 To compare CPU scheduling on the same save and route, try
-`LARP_MACOS_FRAME_PRIORITY=1 ./start-macos.sh`. This requests Wine's
+`LARP_MACOS_FRAME_PRIORITY=1 ./start-macos.sh`. For `--compare-runtime`,
+add `--frame-priority` to the usual arguments instead, since the comparison
+launcher clears inherited `LARP_` settings. This works independently of
+`--thread-qos` and `--fence-probe`. It requests Wine's
 `THREAD_PRIORITY_HIGHEST` for the GPU completion relay and the presentation
 timer thread. The log records whether Wine accepted each request. macOS
 chooses the cores. The default keeps the existing priorities. Compiler

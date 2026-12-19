@@ -226,7 +226,9 @@ def main(argv=None):
                         help="initial performance display; Metal uses Apple's HUD instead of VODKA's")
     parser.add_argument("--no-play-log", action="store_true", help="skip gameplay tracing and the session log")
     parser.add_argument("--thread-qos", action="store_true",
-                        help="request MetalSharp Wine's user-initiated thread QoS for both sides of a pair")
+                         help="request MetalSharp Wine's user-initiated thread QoS for both sides of a pair")
+    parser.add_argument("--frame-priority", action="store_true",
+                         help="request higher Wine priority for the GPU completion relay and presentation timer")
     parser.add_argument("--real-frames", action="store_true",
                         help="disable interpolation and use the small performance panel")
     parser.add_argument("--fps", choices=("30", "40", "60"), default="30",
@@ -305,6 +307,8 @@ def main(argv=None):
     # Use the same scheduling request on both sides of a comparison. Never
     # inherit WINE_THREAD_QOS or change Wine's regular launcher environment.
     overrides = {"WINE_THREAD_QOS": "1"} if args.thread_qos else {}
+    if args.frame_priority:
+        overrides["LARP_MACOS_FRAME_PRIORITY"] = "1"
     overrides["LARP_FRAME_RATE"] = args.fps
     if args.fence_probe:
         overrides["LARP_MACOS_FAST_WAIT"] = "1"
