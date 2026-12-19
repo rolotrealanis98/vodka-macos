@@ -283,6 +283,30 @@ class Comparison(unittest.TestCase):
             self.assertEqual(game_env["LARP_VSYNC"], "1")
             self.assertNotIn("LARP_MACOS_WARM_REQUEST", game_env)
             self.assertNotIn("LARP_MACOS_OVERLAP_PREWARM", game_env)
+            previous_logs = set(play.glob("*.log"))
+            for hud in ("off", "mini", "full", "metal"):
+                run.reset_mock()
+                t.main(["crossarch", "--wine", "arm", "--play", "--output", "1440p",
+                        "--render-mode", "960p", "--real-frames", "--prewarm", "--fullscreen",
+                        "--hud", hud, "--no-play-log"])
+                prepare, start = run.call_args_list
+                self.assertNotIn("LARP_LOG", prepare.kwargs["env"])
+                env = start.kwargs["env"]
+                self.assertEqual(env["LARP_DISPLAY_MODE"], "borderless")
+                self.assertEqual(env["LARP_PERF_OVERLAY"], "off" if hud == "metal" else hud)
+                self.assertEqual(env["MTL_HUD_ENABLED"], "1" if hud == "metal" else "0")
+                self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
+                self.assertEqual(env["LARP_LAZY_PIPELINES"], "0")
+                self.assertEqual(env["LARP_LOG"], "off")
+                self.assertEqual(env["LARP_HITCH_MS"], "0")
+                self.assertEqual(start.kwargs["stdout"].name, os.devnull)
+            t.main([*matched, "--no-play-log"])
+            quiet = run.call_args.kwargs["env"]
+            self.assertEqual(quiet["LARP_MACOS_PREWARM"], "traversal")
+            self.assertNotIn("LARP_MACOS_WARM_REQUEST", quiet)
+            self.assertEqual(set(play.glob("*.log")), previous_logs)
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                t.main([*matched, "--no-play-log", "--gpu-times"])
             run.reset_mock()
             run.side_effect = subprocess.CalledProcessError(1, "prewarm")
             with self.assertRaises(subprocess.CalledProcessError):

@@ -15,6 +15,18 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced"]
 
+// Session preferences follow the player across presets. Keep old saved
+// configurations decodable and avoid renaming a profile on a HUD change.
+struct PlayOptions: Codable {
+    enum HUD: String, Codable, CaseIterable {
+        case off = "Off", mini = "Mini", full = "Full", metal = "Metal"
+    }
+    var fullscreen = false
+    var hud = HUD.off
+    var logging = false
+    var preload = false
+}
+
 struct Configuration: Codable, Equatable {
     var output = "MetalFX"
     var frames = true, soft = true, lines = true, cache = true
@@ -51,7 +63,7 @@ struct Configuration: Codable, Equatable {
     var summary: String {
         "\(native ? "1080p" : "1440p")  ·  \(output)  ·  \(generated ? "2× frames" : "Real frames")"
     }
-    func arguments(_ action: String) -> [String] {
+    func arguments(_ action: String, options: PlayOptions = PlayOptions()) -> [String] {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
                  "--output",native ? "1080p" : "1440p","--render-mode",native ? "native" : balanced ? "960p" : "1080p"]
         if cache { a.append("--pipeline-cache") }
@@ -63,13 +75,18 @@ struct Configuration: Codable, Equatable {
         if barrier { a.append("--barrier-after") }
         if hud && generated { a.append("--compact-hud") }
         if output == "FSR 4" { a += ["--fsr4","full-rg","--fsr4-src",fsr.path] }
+        if options.fullscreen { a.append("--fullscreen") }
+        a += ["--hud",options.hud.rawValue.lowercased()]
+        if ["--play","--check"].contains(action) && !options.logging && diagnostics == "Off" {
+            a.append("--no-play-log")
+        }
         if !native && ["--play","--check"].contains(action) {
             if diagnostics == "GPU timing" { a.append("--gpu-times") }
             if !balanced && diagnostics.hasSuffix("jitter") {
                 a += ["--temporal-test", diagnostics == "Normal jitter" ? "normal" : "reverse"]
             }
         }
-        return a + (action == "--play" ? [action,"--learn-stalls"] : [action])
+        return a + (action == "--play" ? [action,options.preload ? "--prewarm" : "--learn-stalls"] : [action])
     }
 }
 
@@ -96,6 +113,9 @@ func gameRunning() throws -> Bool {
 }
 
 @MainActor final class Session: ObservableObject {
+    @Published var options: PlayOptions {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey:"playOptions") }
+    }
     @Published var config: Configuration {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(config), forKey: "drive") }
     }
@@ -138,6 +158,10 @@ func gameRunning() throws -> Bool {
     @Published var status = ""
     @Published var failed = false
     init(preview: Bool = false) {
+        if !preview, let data = UserDefaults.standard.data(forKey:"playOptions"),
+           let saved = try? JSONDecoder().decode(PlayOptions.self,from:data) {
+            options = saved
+        } else { options = PlayOptions() }
         if !preview, let data = UserDefaults.standard.data(forKey: "drive"),
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
@@ -159,7 +183,8 @@ func gameRunning() throws -> Bool {
             acquired = true
             try Data().write(to: logFile, options: .atomic)
             let handle = try FileHandle(forWritingTo: logFile)
-            let p = command(config.arguments(action))
+            let p = command(config.arguments(action, options:options))
+            let quiet = p.arguments?.contains("--no-play-log") == true
             p.standardOutput = handle
             p.standardError = handle
             p.terminationHandler = { process in
@@ -169,11 +194,11 @@ func gameRunning() throws -> Bool {
                 Task { @MainActor in
                     self.busy = false
                     self.failed = !success
-                    self.status = success ? (action == "--play" ? "Session finished" : action == "--probe" ? "Runtime checks passed" : "Shader preparation finished") : "Launch failed. Open the launcher log for details."
+                    self.status = success ? (action == "--play" ? "Session finished" : action == "--probe" ? "Runtime checks passed" : "Shader preparation finished") : (quiet ? "Launch failed. Enable gameplay logs and retry." : "Launch failed. Open the launcher log for details.")
                 }
             }
             busy = true
-            status = action == "--play" ? "Starting or playing" : action == "--probe" ? "Checking runtime…" : "Preparing shaders…"
+            status = action == "--play" ? (options.preload ? "Preloading or playing" : "Starting or playing") : action == "--probe" ? "Checking runtime…" : "Preparing shaders…"
             try p.run()
         } catch {
             if acquired { try? files.removeItem(at: lock) }

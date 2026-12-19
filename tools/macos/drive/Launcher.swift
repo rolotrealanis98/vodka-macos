@@ -55,11 +55,12 @@ struct Launcher: View {
                     }.padding(15).background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).disabled(session.busy)
                 Picker("Settings",selection:$session.tab) {
-                    ForEach(["Graphics","Tuning","Tools"],id:\.self) { Text($0) }
+                    ForEach(["Graphics","Session","Tuning","Tools"],id:\.self) { Text($0) }
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.large).tint(Color(rgb:0xab4162))
                 Group {
                     switch session.tab {
                     case "Graphics": graphics
+                    case "Session": playOptions
                     case "Tuning": tuning
                     default: tools
                     }
@@ -77,7 +78,7 @@ struct Launcher: View {
                     HStack {
                         if session.busy { ProgressView().controlSize(.small) }
                         else { Image(systemName:"play.fill") }
-                        Text(session.busy ? "Session active" : "Play")
+                        Text(session.busy ? "Session active" : session.options.preload ? "Preload & Play" : "Play")
                     }.font(.system(size:19,weight:.bold)).foregroundStyle(ink)
                         .frame(maxWidth:.infinity,minHeight:55)
                         .background(LinearGradient(colors:[Color(rgb:0xffbd85),coral,Color(rgb:0xff82a4)],
@@ -110,6 +111,40 @@ struct Launcher: View {
                     session.config.diagnostics = "Off"
                 }
             }
+    }
+
+    var playOptions: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text("Applies to all profiles").foregroundStyle(muted)
+                Spacer()
+                Button("Clean play") {
+                    session.options = PlayOptions(fullscreen:true, preload:true)
+                    session.config.diagnostics = "Off"
+                    session.config.cache = true
+                }.buttonStyle(.plain).foregroundStyle(coral)
+                    .help("Fullscreen, HUD and diagnostics off, gameplay logs off, caching and full preload on")
+            }
+            setting("Borderless fullscreen",$session.options.fullscreen)
+            HStack {
+                Text("Performance HUD")
+                Spacer()
+                Picker("Performance HUD",selection:$session.options.hud) {
+                    ForEach(PlayOptions.HUD.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().pickerStyle(.menu)
+            }
+            setting("Gameplay logs",Binding(get:{session.options.logging || config.diagnostics != "Off"},
+                                           set:{session.options.logging = $0}))
+                .disabled(config.diagnostics != "Off")
+            Text(config.diagnostics == "Off" ? "F9 cycles the VODKA HUD. Metal uses Apple’s overlay." : "Diagnostics require logs. Turn them off in Tuning.")
+                .font(.callout).foregroundStyle(muted)
+            Divider()
+            setting("Preload before play",$session.options.preload)
+            Text(session.options.preload
+                 ? "Prepares shaders and loads known pipelines before every drive. Startup can take several minutes."
+                 : "Faster startup. Loads likely pipelines first, using local driving history.")
+                .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+        }.toggleStyle(.switch).disabled(session.busy)
     }
 
     var tuning: some View {
@@ -186,7 +221,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in ["Graphics","Tuning","Tools"] {
+            for tab in ["Graphics","Session","Tuning","Tools"] {
                 model.tab = tab
                 let width:CGFloat = tab == "Graphics" ? 830 : 800
                 let height:CGFloat = tab == "Graphics" ? 620 : 600
@@ -201,6 +236,12 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if args.last == "--verify" {
+            let full = PlayOptions(fullscreen:true,hud:.metal,preload:true)
+            let play = Configuration(16).arguments("--play",options:full)
+            precondition(play.contains("--prewarm") && !play.contains("--learn-stalls"))
+            precondition(play.contains("--no-play-log") && play.contains("--fullscreen") && play.contains("metal"))
+            precondition(!Configuration(4).arguments("--play",options:full).contains("--no-play-log"))
+            precondition(!Configuration(8).arguments("--prepare-only",options:full).contains("--prewarm"))
             var expected = Configuration(8).arguments("--play")
             expected[expected.firstIndex(of:"--render-mode")! + 1] = "960p"
             precondition(Configuration(16).arguments("--play") == expected)
@@ -209,7 +250,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(config.preset == n)
                 let args = config.arguments("--play")
                 precondition(args.suffix(2) == ["--play","--learn-stalls"])
-                let p = command(config.arguments("--check"))
+                let p = command(config.arguments("--check",options:n == 16 ? full : PlayOptions()))
                 try p.run(); p.waitUntilExit()
                 guard p.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
             }

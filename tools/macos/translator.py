@@ -197,6 +197,10 @@ def main(argv=None):
                         help="prioritize slow material variants and recover cached draws during play startup")
     parser.add_argument("--vsync", action="store_true",
                         help="synchronize presentation and disable tearing instead of refresh pacing")
+    parser.add_argument("--fullscreen", action="store_true", help="start in borderless fullscreen")
+    parser.add_argument("--hud", choices=("off", "mini", "full", "metal"),
+                        help="initial performance display; Metal uses Apple's HUD instead of VODKA's")
+    parser.add_argument("--no-play-log", action="store_true", help="skip gameplay tracing and the session log")
     parser.add_argument("--thread-qos", action="store_true",
                         help="request MetalSharp Wine's user-initiated thread QoS for both sides of a pair")
     parser.add_argument("--real-frames", action="store_true",
@@ -214,6 +218,8 @@ def main(argv=None):
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
     args = parser.parse_args(argv)
+    if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
+        parser.error("--no-play-log requires play or check without diagnostics")
     if args.temporal_test and not ((args.play or args.check) and args.real_frames and
                                    args.render_mode == "1080p" and not args.gpu_times):
         parser.error("--temporal-test needs 1080p to 1440p real-frame play or check without GPU profiling")
@@ -312,6 +318,11 @@ def main(argv=None):
             overrides["LARP_MVFG_FALLBACK"] = "0"
     if args.vsync:
         overrides.update(LARP_VSYNC="1", LARP_NO_TEARING="1")
+    if args.fullscreen:
+        overrides["LARP_DISPLAY_MODE"] = "borderless"
+    if args.hud:
+        overrides.update(LARP_PERF_OVERLAY="off" if args.hud == "metal" else args.hud,
+                         MTL_HUD_ENABLED="1" if args.hud == "metal" else "0")
     if launch:
         if not BINARY.is_file() or not saved.get("game"):
             raise ValueError("Run ./start-macos.sh --setup first to build the shared macdev binary.")
@@ -399,9 +410,14 @@ def main(argv=None):
                 if previous:
                     count = learn_stalls(previous, home/"cache"/f"d3dmetal-{version}"/"pipelines")
                     print(f"Learned {count} new slow pipeline hints from {previous.name}", flush=True)
-            env["LARP_MACOS_WARM_REQUEST"] = "Z:" + str(log.with_suffix(".warm")).replace("/", "\\")
+            if not args.no_play_log:
+                env["LARP_MACOS_WARM_REQUEST"] = "Z:" + str(log.with_suffix(".warm")).replace("/", "\\")
         if args.gpu_times:
             env["LARP_CARD_TIMES"] = "1"
+        if args.no_play_log:
+            # Keep setup/probe failures visible. Disable tracing only for the game,
+            # after shader preparation and learning from the last recorded drive.
+            env.update(LARP_LOG="off", LARP_HITCH_MS="0", FSR4_HOOK_LOG=os.devnull)
     else:
         if args.prewarm and not (home/"prepared.ok").is_file():
             # No driver cache from a previous probe or failed attempt may
@@ -423,8 +439,9 @@ def main(argv=None):
             (home/"data").rmdir()
         shutil.copytree(pair/"seed", home/"data")
         log = home/"game.log"
-    print(f"Recording {args.translator} to {log}", flush=True)
-    with log.open("xb") as stream:
+    if not args.no_play_log:
+        print(f"Recording {args.translator} to {log}", flush=True)
+    with (open(os.devnull, "wb") if args.no_play_log else log.open("xb")) as stream:
         subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
                         "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
                        stderr=subprocess.STDOUT, check=True)
