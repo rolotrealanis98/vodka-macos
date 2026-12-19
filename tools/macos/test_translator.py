@@ -278,11 +278,18 @@ class Comparison(unittest.TestCase):
                         patch.object(t, "single_display", return_value=display == (1728, 1117)):
                     t.main([*args, "--fullscreen", "--output", "1080p", "--render-mode", mode,
                             "--real-frames", "--fps", "40", "--line-aa", "--fine-textures",
-                            "--texture-cache-gb", "16", "--learn-stalls"])
+                            "--texture-cache-gb", "24", "--learn-stalls"])
                 env = run.call_args.kwargs["env"]
                 self.assertEqual(probe.call_args.args[0]["VODKA_FULLSCREEN_CAPTURE"],
                                  "Y" if display == (1728, 1117) else "N")
                 self.assertEqual(env["LARP_RESOLUTION"], output)
+                if mode == "native":
+                    self.assertEqual(env["LARP_KEPT_MIPS_MB"], "24576")
+                    self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
+                    self.assertEqual(env["LARP_LINE_AA"], "1")
+                    self.assertEqual(env["LARP_MIP_BIAS"], "-0.25")
+                    self.assertEqual(env["LARP_RT"], "hardware")
+                    self.assertEqual(env["LARP_FRAME_RATE"], "40")
                 scale, = struct.unpack("f", struct.pack("f", float(env["LARP_UPSCALER_SCALE"])))
                 grid = 1 if scale == 1 else 16
                 self.assertEqual([int(int(n)*scale/grid + 0.5)*grid for n in output.split("x")], expected)

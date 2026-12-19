@@ -115,14 +115,12 @@ struct Launcher: View {
                     ForEach(Configuration.Detail.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).fixedSize().tint(Color(rgb:0xab4162))
             }.help("Fine favors sharper distant textures. Choose Original or Soft if details shimmer in motion.")
-            setting("Directional line smoothing",$session.config.lines).disabled(config.native)
+            setting("Directional line smoothing",$session.config.lines)
             setting("Vertical sync",$session.config.vsync)
         }.toggleStyle(.switch).disabled(session.busy)
             .onChange(of:config.output) {
-                if config.native {
-                    session.config.frames = false; session.config.lines = false
-                    session.config.diagnostics = "Off"
-                } else if !config.supportsJitter && config.diagnostics.hasSuffix("jitter") {
+                if config.native { session.config.frames = false }
+                if !config.supportsJitter && config.diagnostics.hasSuffix("jitter") {
                     session.config.diagnostics = "Off"
                 }
             }
@@ -182,7 +180,7 @@ struct Launcher: View {
                 ForEach(Configuration.modes,id:\.self) { mode in
                     Text(mode).disabled(!config.supportsJitter && mode.hasSuffix("jitter"))
                 }
-            }.labelsHidden().disabled(config.native) }
+            }.labelsHidden() }
             Text("Diagnostics use real frames only. Test one change at a time for a fair comparison.")
                 .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
         }.toggleStyle(.switch).disabled(session.busy)
@@ -290,6 +288,15 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let restored = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(trial))
             precondition(restored == trial)
             let full = PlayOptions(fullscreen:true,hud:.metal,preload:true)
+            var native = Configuration(23)
+            var reference = Configuration(22)
+            reference.textureCacheGB = 24
+            var nativeArgs = reference.arguments("--play",options:full)
+            nativeArgs[nativeArgs.firstIndex(of:"--render-mode")! + 1] = "native"
+            precondition(native.arguments("--play",options:full) == nativeArgs)
+            precondition(nativeArgs.contains("--line-aa") && native.resolution(tall:true) == "1920 × 1200 native")
+            native.diagnostics = "GPU timing"
+            precondition(native.arguments("--play",options:full).contains("--gpu-times"))
             let play = Configuration(16).arguments("--play",options:full)
             precondition(play.contains("--prewarm") && !play.contains("--learn-stalls"))
             precondition(play.contains("--no-play-log") && play.contains("--fullscreen") && play.contains("metal"))

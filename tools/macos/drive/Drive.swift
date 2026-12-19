@@ -14,7 +14,7 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
-             "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p"]
+             "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -77,6 +77,10 @@ struct Configuration: Codable, Equatable {
             textureCacheGB = 16
             if preset == 21 { output = Self.fineOutput }
             if preset == 22 { output = Self.fullOutput }
+            if preset == 23 {
+                output = "Native"
+                textureCacheGB = 24
+            }
         }
         lines = [7,8,11,12,13,14,15].contains(number)
         fence = number == 11
@@ -129,7 +133,7 @@ struct Configuration: Codable, Equatable {
         case .fine: a.append("--fine-textures")
         case .original: break
         }
-        if lines && !native { a.append("--line-aa") }
+        if lines { a.append("--line-aa") }
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
         if barrier { a.append("--barrier-after") }
@@ -140,7 +144,7 @@ struct Configuration: Codable, Equatable {
         if ["--play","--check"].contains(action) && !options.logging && diagnostics == "Off" {
             a.append("--no-play-log")
         }
-        if !native && ["--play","--check"].contains(action) {
+        if ["--play","--check"].contains(action) {
             if diagnostics == "GPU timing" { a.append("--gpu-times") }
             if supportsJitter && diagnostics.hasSuffix("jitter") {
                 a += ["--temporal-test", diagnostics == "Normal jitter" ? "normal" : "reverse"]
@@ -233,7 +237,7 @@ func gameRunning() throws -> Bool {
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 22 : 8) }
+        } else { config = Configuration(preview ? 23 : 8) }
     }
     func run(_ action: String) {
         guard !busy else { return }
