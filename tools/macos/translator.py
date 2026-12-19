@@ -38,6 +38,18 @@ SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
                 VODKA_PROFILE=PROFILE, MTL_HUD_ENABLED="0")
 
 
+def fullscreen_output(output, scale, display):
+    # Wine reports the 16:10 area below the camera housing on notched Macs.
+    # Match that rectangle using supported game modes, not a stretched window.
+    if setup.display_output(*display) not in ("3024x1964", "3456x2234", "1920x1200"):
+        return output, scale
+    mode = {"1280x720": "1280x800", "1920x1080": "1920x1200", "2560x1440": "2560x1600"}.get(output)
+    if not mode:
+        return output, scale
+    # Keep the vertical rendering budget for upscaled presets. Native stays 1:1.
+    return mode, scale if float(scale) == 1 else f"{float(scale) * 0.9:.8f}"
+
+
 def check_slice(binary, arch):
     if not binary.is_file():
         raise ValueError(f"Missing {binary}")
@@ -323,6 +335,10 @@ def main(argv=None):
         overrides.update(LARP_VSYNC="1", LARP_NO_TEARING="1")
     if args.fullscreen:
         overrides["LARP_DISPLAY_MODE"] = "borderless"
+        picture = {**SETTINGS, **overrides}
+        size, scale = fullscreen_output(picture["LARP_RESOLUTION"], picture["LARP_UPSCALER_SCALE"],
+                                        setup.main_display_size())
+        overrides.update(LARP_RESOLUTION=size, LARP_UPSCALER_SCALE=scale)
     if args.hud:
         overrides.update(LARP_PERF_OVERLAY="off" if args.hud == "metal" else args.hud,
                          MTL_HUD_ENABLED="1" if args.hud == "metal" else "0")

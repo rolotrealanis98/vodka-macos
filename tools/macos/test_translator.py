@@ -12,6 +12,18 @@ import translator as t
 
 
 class Comparison(unittest.TestCase):
+    def test_fullscreen_matches_wine_monitor_below_notch(self):
+        for display in ((1728, 1117), (1512, 982), (1920, 1200)):
+            for output, mode, expected, height in (("1080p", "960p", "1920x1200", 960),
+                                                   ("1080p", "quality", "1920x1200", 720),
+                                                   ("1440p", "960p", "2560x1600", 960)):
+                size, scale = t.fullscreen_output(t.OUTPUT_SIZES[output], t.RENDER_SCALES[output][mode], display)
+                self.assertEqual(size, expected)
+                self.assertAlmostEqual(int(size.split("x")[1]) * float(scale), height, places=3)
+            self.assertEqual(t.fullscreen_output("1920x1080", "1.0", display), ("1920x1200", "1.0"))
+        for display in ((0, 0), (3840, 2160), (3440, 1440)):
+            self.assertEqual(t.fullscreen_output("2560x1440", "0.75", display), ("2560x1440", "0.75"))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -297,13 +309,16 @@ class Comparison(unittest.TestCase):
             previous_logs = set(play.glob("*.log"))
             for hud in ("off", "mini", "full", "metal"):
                 run.reset_mock()
-                t.main(["crossarch", "--wine", "arm", "--play", "--output", "1440p",
-                        "--render-mode", "960p", "--real-frames", "--prewarm", "--fullscreen",
-                        "--hud", hud, "--no-play-log"])
+                with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
+                    t.main(["crossarch", "--wine", "arm", "--play", "--output", "1440p",
+                            "--render-mode", "960p", "--real-frames", "--prewarm", "--fullscreen",
+                            "--hud", hud, "--no-play-log"])
                 prepare, start = run.call_args_list
                 self.assertNotIn("LARP_LOG", prepare.kwargs["env"])
                 env = start.kwargs["env"]
                 self.assertEqual(env["LARP_DISPLAY_MODE"], "borderless")
+                self.assertEqual(env["LARP_RESOLUTION"], "2560x1600")
+                self.assertAlmostEqual(float(env["LARP_UPSCALER_SCALE"]), 0.6)
                 self.assertEqual(env["LARP_PERF_OVERLAY"], "off" if hud == "metal" else hud)
                 self.assertEqual(env["MTL_HUD_ENABLED"], "1" if hud == "metal" else "0")
                 self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
