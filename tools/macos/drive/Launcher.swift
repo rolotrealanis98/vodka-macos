@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 
 struct Launcher: View {
+    static let tabs = ["Graphics","Session","Metal","Tuning","Tools"]
     @ObservedObject var session: Session
     private var config: Configuration { session.config }
     let muted = Color(rgb:0xbfb9ce)
@@ -55,12 +56,13 @@ struct Launcher: View {
                     }.padding(15).background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).disabled(session.busy)
                 Picker("Settings",selection:$session.tab) {
-                    ForEach(["Graphics","Session","Tuning","Tools"],id:\.self) { Text($0) }
+                    ForEach(Self.tabs,id:\.self) { Text($0) }
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.large).tint(Color(rgb:0xab4162))
                 Group {
                     switch session.tab {
                     case "Graphics": graphics
                     case "Session": playOptions
+                    case "Metal": metal
                     case "Tuning": tuning
                     default: tools
                     }
@@ -161,6 +163,27 @@ struct Launcher: View {
         }.toggleStyle(.switch).disabled(session.busy)
     }
 
+    var metal: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text("Anisotropic filtering")
+                Spacer()
+                Picker("Anisotropic filtering",selection:$session.config.anisotropy) {
+                    Text("Game default").tag(nil as Int?)
+                    ForEach([2,4,8,16],id:\.self) { Text("\($0)×").tag(Optional($0)) }
+                }.labelsHidden().pickerStyle(.menu)
+            }
+            Text("Keeps roads and angled surfaces clearer at a distance.")
+                .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            Divider()
+            setting("Fast GPU waits",$session.config.fence)
+            setting("Parallel texture streaming",$session.config.streaming)
+            setting("Native FP16 shaders",$session.config.nativeHalf)
+            Text("Experimental. Changing FP16 rebuilds shaders. Turn it off if lighting or reflections look wrong.")
+                .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+        }.toggleStyle(.switch).disabled(session.busy)
+    }
+
     var tuning: some View {
         VStack(alignment:.leading,spacing:12) {
             setting("Persistent pipeline cache",$session.config.cache)
@@ -172,7 +195,6 @@ struct Launcher: View {
                     ForEach([2,4,8,12,16,24],id:\.self) { Text("\($0) GB").tag(Optional($0)) }
                 }.labelsHidden().pickerStyle(.menu)
             }.help("Maximum memory for reusing textures after they leave view. The game can release them under memory pressure.")
-            setting("Early GPU fence probe",$session.config.fence)
             setting("Narrow destination barriers",$session.config.barrier)
             setting("Reuse HUD across frames",Binding(get:{config.generated && config.hud},set:{session.config.hud = $0})).disabled(!config.generated)
             Divider()
@@ -243,7 +265,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in ["Graphics","Session","Tuning","Tools"] {
+            for tab in Launcher.tabs {
                 model.tab = tab
                 let width:CGFloat = tab == "Graphics" ? 830 : 800
                 let height:CGFloat = tab == "Graphics" ? 620 : 600
@@ -291,6 +313,18 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             var native = Configuration(23)
             var reference = Configuration(22)
             reference.textureCacheGB = 24
+            var ultra = Configuration(24)
+            let restoredUltra = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(ultra))
+            precondition(restoredUltra == ultra)
+            for action in ["--play","--prepare-only"] {
+                let flags = ultra.arguments(action,options:full)
+                precondition(["--anisotropy","16","--streaming","--native-half","--fence-probe","--real-frames"].allSatisfy(flags.contains))
+            }
+            ultra.nativeHalf = false
+            ultra.streaming = false
+            ultra.anisotropy = nil
+            ultra.fence = false
+            precondition(ultra == reference)
             var nativeArgs = reference.arguments("--play",options:full)
             nativeArgs[nativeArgs.firstIndex(of:"--render-mode")! + 1] = "native"
             precondition(native.arguments("--play",options:full) == nativeArgs)

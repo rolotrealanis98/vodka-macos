@@ -14,7 +14,8 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Soft textures", "Soft textures · 2×", "Line smoothing", "Drive",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
-             "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native"]
+             "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native",
+             "Performance Ultra"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -34,6 +35,16 @@ struct Configuration: Codable, Equatable {
     var vsync = false, fence = false, barrier = false, hud = false
     var diagnostics = "Off"
     var textureCacheGB: Int?
+    var anisotropy: Int?
+    private var halfShaders: Bool?, streamBursts: Bool?
+    var nativeHalf: Bool {
+        get { halfShaders == true }
+        set { halfShaders = newValue ? true : nil }
+    }
+    var streaming: Bool {
+        get { streamBursts == true }
+        set { streamBursts = newValue ? true : nil }
+    }
     // Preserve the soft flag in existing saved profiles.
     private var detailed: Bool?
     enum Detail: String, CaseIterable {
@@ -76,17 +87,23 @@ struct Configuration: Codable, Equatable {
             detail = .fine
             textureCacheGB = 16
             if preset == 21 { output = Self.fineOutput }
-            if preset == 22 { output = Self.fullOutput }
+            if preset == 22 || preset == 24 { output = Self.fullOutput }
             if preset == 23 {
                 output = "Native"
                 textureCacheGB = 24
             }
         }
         lines = [7,8,11,12,13,14,15].contains(number)
-        fence = number == 11
+        fence = number == 11 || preset == 24
         barrier = number == 12
         hud = number == 13
         diagnostics = [4:"GPU timing", 9:"Normal jitter", 10:"Reversed jitter"][number] ?? "Off"
+        if preset == 24 {
+            textureCacheGB = 24
+            anisotropy = 16
+            streaming = true
+            nativeHalf = true
+        }
     }
 
     var preset: Int? { (1...names.count).first { self == Configuration($0) } }
@@ -136,6 +153,9 @@ struct Configuration: Codable, Equatable {
         if lines { a.append("--line-aa") }
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
+        if let anisotropy { a += ["--anisotropy",String(anisotropy)] }
+        if streaming { a.append("--streaming") }
+        if nativeHalf { a.append("--native-half") }
         if barrier { a.append("--barrier-after") }
         if hud && generated { a.append("--compact-hud") }
         if output == "FSR 4" { a += ["--fsr4","full-rg","--fsr4-src",fsr.path] }
@@ -237,7 +257,7 @@ func gameRunning() throws -> Bool {
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 23 : 8) }
+        } else { config = Configuration(preview ? 24 : 8) }
     }
     func run(_ action: String) {
         guard !busy else { return }

@@ -215,6 +215,9 @@ def main(argv=None):
     texture.add_argument("--fine-textures", action="store_true", help="favor finer texture detail with a -0.25 mip bias")
     parser.add_argument("--line-aa", action="store_true", help="smooth diagonal steps after MetalFX instead of sharpening")
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
+    parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
+    parser.add_argument("--streaming", action="store_true", help="prepare texture bursts and reuse matching warm pages")
+    parser.add_argument("--native-half", action="store_true", help="experimental Metal half-precision shader arithmetic")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
     parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp 16 classic pipeline caching")
     parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8, 12, 16, 24),
@@ -315,7 +318,13 @@ def main(argv=None):
     overrides = {"WINE_THREAD_QOS": "1"} if args.thread_qos else {}
     overrides["LARP_FRAME_RATE"] = args.fps
     if args.fence_probe:
-        overrides["LARP_MACOS_FENCE_PROBE"] = "1"
+        overrides["LARP_MACOS_FAST_WAIT"] = "1"
+    if args.anisotropy:
+        overrides["LARP_ANISOTROPY"] = str(args.anisotropy)
+    if args.streaming:
+        overrides["LARP_MACOS_STREAMING"] = "1"
+    if args.native_half:
+        overrides["LARP_MACOS_NATIVE_F16"] = "1"
     if args.barrier_after:
         overrides["LARP_MACOS_BARRIER_AFTER"] = "1"
     if args.pipeline_cache:
@@ -456,6 +465,8 @@ def main(argv=None):
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
+                if arm and args.streaming:
+                    env["LARP_MACOS_HITCH_REPLAY"] = "1"
                 if arm and (args.render_mode in ("960p", "1008p", "1080p") or (args.render_mode == "native" and args.real_frames)):
                     env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)

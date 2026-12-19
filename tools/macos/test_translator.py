@@ -355,6 +355,26 @@ class Comparison(unittest.TestCase):
             self.assertEqual(game_env["LARP_VSYNC"], "1")
             self.assertNotIn("LARP_MACOS_WARM_REQUEST", game_env)
             self.assertNotIn("LARP_MACOS_OVERLAP_PREWARM", game_env)
+            metal = {"LARP_MACOS_NATIVE_F16": "1", "LARP_ANISOTROPY": "16",
+                     "LARP_MACOS_STREAMING": "1", "LARP_MACOS_FAST_WAIT": "1"}
+            self.assertTrue(metal.keys().isdisjoint(game_env))
+            run.reset_mock()
+            ultra_args = ["crossarch", "--wine", "arm", "--play", "--output", "1080p",
+                          "--render-mode", "1080p", "--fullscreen", "--real-frames", "--fps", "40",
+                          "--texture-cache-gb", "24", "--line-aa", "--fine-textures", "--anisotropy", "16",
+                          "--native-half", "--streaming", "--fence-probe"]
+            with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
+                t.main([*ultra_args, "--prewarm"])
+            warm, launch = run.call_args_list
+            for step in (warm, launch):
+                env = step.kwargs["env"]
+                self.assertLessEqual(metal.items(), env.items())
+                self.assertEqual(env["LARP_RESOLUTION"], "1920x1200")
+                self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
+                self.assertEqual(env["LARP_KEPT_MIPS_MB"], "24576")
+                self.assertNotIn("LARP_BARRIER_PRUNE", env)
+            t.main([*ultra_args, "--learn-stalls"])
+            self.assertEqual(run.call_args.kwargs["env"]["LARP_MACOS_HITCH_REPLAY"], "1")
             previous_logs = set(play.glob("*.log"))
             for hud in ("off", "mini", "full", "metal"):
                 run.reset_mock()
