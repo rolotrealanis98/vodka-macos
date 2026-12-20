@@ -1731,17 +1731,25 @@ impl HostPipeline {
                 return if can_fallback { Self::build(shaders, Some(g), quad, true, lean) } else { None };
             }
             // "triangles": the stream names its topology (`mesh_pipeline`).
-            let name = super::blobs::name(
-                "mesh triangles",
-                &root_blob,
-                &[code_bytes(&ms_code), code_bytes(&ps_code)],
-                &state,
-            );
+            let make = |ms, ps| {
+                let name = super::blobs::name("mesh triangles", &root_blob, &[code_bytes(&ms), code_bytes(&ps)], &state);
+                mesh_pipeline(&host.device, &root, ms, ps, g, sample_mask, depth_bounds, &name).map(|pso| (pso, name))
+            };
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
-            let pso = match mesh_pipeline(&host.device, &root, ms_code, ps_code, g, sample_mask, depth_bounds, &name) {
-                Ok(pso) => pso,
+            // Optional pruning must never turn a working draw into a missing one.
+            // Never submit an oversized base mesh, even for a retry.
+            let (pso, name) = match make(ms_code, ps_code) {
+                Ok(pair) => pair,
+                Err(error) if linked.is_some() && !super::blobs::passed_over()
+                    && !larp_shader::emit::mesh_over_metal_limit(code_bytes(&base_ms)) => {
+                    tracing::warn!(%error, ?shaders, "host mesh pipeline: retrying original mesh outputs");
+                    match make(base_ms, base_ps) {
+                        Ok(pair) => pair,
+                        Err(e) => return rejected("mesh", e),
+                    }
+                }
                 Err(e) => return rejected("mesh", e),
             };
             tracing::trace!(?shaders, "host mesh pipeline: made");

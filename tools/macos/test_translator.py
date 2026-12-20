@@ -389,6 +389,18 @@ class Comparison(unittest.TestCase):
             self.assertEqual(serial["METALSHARP_PIPELINE_CACHE"], "1")
             self.assertTrue({"LARP_P78_SPLIT", "LARP_THIN_BOOST", "LARP_DSTORAGE_YIELD_MS"}.isdisjoint(serial))
             self.assertEqual(run.call_args.kwargs["env"]["LARP_MACOS_HITCH_REPLAY"], "1")
+            self.assertNotIn("LARP_MESH_DECLARED_PRUNE", serial)
+            with self.assertRaisesRegex(ValueError, "mesh pruning support"):
+                t.main([*ultra_args, "--prewarm", "--mesh-prune"])
+            binary.write_bytes(binary.read_bytes() + b" LARP_MESH_DECLARED_PRUNE")
+            run.reset_mock()
+            t.main([*ultra_args, "--prewarm", "--mesh-prune", "--pipeline-cache"])
+            warm, launch = run.call_args_list
+            for step in (warm, launch):
+                env = step.kwargs["env"]
+                self.assertEqual(env["LARP_MESH_DECLARED_PRUNE"], "1")
+                for key in ("LARP_HEAP_PASS_HELPERS", "LARP_RT", "LARP_FRAME_GENERATION", "METALSHARP_PIPELINE_CACHE"):
+                    self.assertEqual(env[key], serial[key])
             previous_logs = set(play.glob("*.log"))
             for hud in ("off", "mini", "full", "metal"):
                 run.reset_mock()

@@ -894,15 +894,32 @@ pub(crate) fn report() {
         let ms = |ticks: u64| ticks as f64 * 1e3 / hz as f64;
         queues[queue] = (sums.values().map(|s| ms(s.ticks)).sum::<f64>() / frames, sums.len());
         let tag = ["", " (compute queue)"][queue];
+        // Sum before the top-40 cutoff: dense views spread mesh draws over
+        // hundreds of pairs. These are whole draws, including pixel work.
+        let mut mesh_ticks = 0;
+        let mut other_draw_ticks = 0;
         for (name, s) in &sums {
             #[cfg(feature = "replay")]
             if matches!(name.as_str(), "aa-A" | "aa-B" | "ab-A" | "ab-B") {
                 tracing::info!(arm = name.as_str(), queue, hz, ticks = s.ticks, samples = s.stretches, "live RCAS dispatch timing");
             }
             if let Some(programs) = name.strip_prefix(DRAWS) {
+                if programs.starts_with("mesh ") {
+                    mesh_ticks += s.ticks;
+                } else {
+                    other_draw_ticks += s.ticks;
+                }
                 let last = programs.rsplit(" + ").next().unwrap_or(programs);
                 *last_stage.entry(last.to_owned()).or_default() += ms(s.ticks) / frames;
             }
+        }
+        if mesh_ticks != 0 {
+            tracing::info!(
+                queue,
+                mesh_draw_ms = format_args!("{:.3}", ms(mesh_ticks) / frames),
+                other_draw_ms = format_args!("{:.3}", ms(other_draw_ticks) / frames),
+                "GPU draw time per frame including pixel work"
+            );
         }
         all.extend(
             sums.into_iter()

@@ -209,6 +209,8 @@ def main(argv=None):
     parser.add_argument("--native-half", action="store_true", help="experimental Metal half-precision shader arithmetic")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
     parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp classic pipeline caching")
+    parser.add_argument("--mesh-prune", action="store_true",
+                        help="CrossArch comparison: omit mesh outputs absent from the pixel signature")
     parser.add_argument("--parallel-render", action="store_true",
                         help="CrossArch Ultra: split RT preparation and prioritize blocked translators")
     parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8, 12, 16, 24),
@@ -274,6 +276,8 @@ def main(argv=None):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
     saved = json.loads(setup.CONFIG.read_text()) if setup.CONFIG.exists() else {}
     arm = args.translator == CROSS
+    if args.mesh_prune and not (arm and (args.play or args.check)):
+        parser.error("--mesh-prune requires crossarch play or check")
     if args.parallel_render and not arm:
         parser.error("--parallel-render requires crossarch")
     name = "MetalSharp-Wine.app" if arm else "MetalSharp-Wine-x86_64.app"
@@ -314,6 +318,8 @@ def main(argv=None):
     if args.frame_priority:
         overrides["LARP_MACOS_FRAME_PRIORITY"] = "1"
     overrides["LARP_FRAME_RATE"] = args.fps
+    if args.mesh_prune:
+        overrides["LARP_MESH_DECLARED_PRUNE"] = "1"
     if args.fence_probe:
         overrides["LARP_MACOS_FAST_WAIT"] = "1"
     if args.anisotropy:
@@ -394,6 +400,8 @@ def main(argv=None):
                 raise ValueError("Rebuild with ./start-macos.sh --setup for in-process translator checks.")
             if history and binary.find(b"LARP_MACOS_DRAW_HISTORY") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for draw history support.")
+            if args.mesh_prune and binary.find(b"LARP_MESH_DECLARED_PRUNE") < 0:
+                raise ValueError("Rebuild with ./start-macos.sh --setup for mesh pruning support.")
         game = setup.resolve_game(saved["game"], interactive=False)
         fxc = setup.compiler(True)
         manifest = dict(binary=setup.digest(BINARY), game=str(game), game_hash=setup.GAME_HASH,

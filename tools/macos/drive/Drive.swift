@@ -261,7 +261,7 @@ func gameRunning() throws -> Bool {
             config = saved
         } else { config = Configuration(preview ? 24 : 8) }
     }
-    func run(_ action: String) {
+    func run(_ action: String, meshPrune: Bool = false) {
         guard !busy else { return }
         failed = false
         var acquired = false
@@ -276,7 +276,9 @@ func gameRunning() throws -> Bool {
             acquired = true
             try Data().write(to: logFile, options: .atomic)
             let handle = try FileHandle(forWritingTo: logFile)
-            let p = command(config.arguments(action, options:options))
+            var args = config.arguments(action, options:options)
+            if meshPrune { args.append("--mesh-prune") }
+            let p = command(args)
             let quiet = p.arguments?.contains("--no-play-log") == true
             p.standardOutput = handle
             p.standardError = handle
