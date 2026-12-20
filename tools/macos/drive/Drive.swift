@@ -145,7 +145,12 @@ struct Configuration: Codable, Equatable {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
                  "--output",outputSize,"--render-mode",renderMode,"--fps",String(fps)]
         if cache { a.append("--pipeline-cache") }
-        if hasWine17 && self == Configuration(24) { a.append("--parallel-render") }
+        // Profiling and the stability variants must exercise the same renderer.
+        var ultra = Configuration(24)
+        ultra.diagnostics = diagnostics
+        ultra.streaming = streaming
+        ultra.fence = fence
+        if hasWine17 && self == ultra { a.append("--parallel-render") }
         if let textureCacheGB { a += ["--texture-cache-gb", String(textureCacheGB)] }
         if !generated { a.append("--real-frames") }
         switch detail {

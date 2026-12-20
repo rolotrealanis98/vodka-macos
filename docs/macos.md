@@ -50,6 +50,30 @@ x86_64-w64-mingw32-gcc -O2 tools/macos/pad-probe.c -lxinput -o target/macos/pad-
 sh -c '. tools/macos/env.sh; "$WINE" "$ROOT/target/macos/pad-probe.exe" 15' tools/macos/check.sh
 ```
 
+### Performance Ultra on Wine 17
+
+With `target/macos/wine17/MetalSharp-Wine.app` installed, the native launcher
+selects Wine 17 and adds `--parallel-render` to Performance Ultra (24).
+CrossArch keeps the five original recording contexts and async compute.
+The verified retail build can divide RT acceleration-structure preparation
+between two existing workers. Check for `phase=78 split: installed` in the
+play log. A different build or unrecognized site keeps the original phase.
+The separate lighting and post-pass splits stay off in this preset.
+
+Large descriptor batches can use four helpers. A blocked command list can
+raise the translator's priority, and storage workers may yield for up to
+1 ms after publishing a read. With `--pipeline-cache`, this preset requests
+Wine 17's native Metal store mode (`hack`, up to 8 GiB per store) instead of
+classic archive capture. Existing classic archives remain on disk. Compare
+warmed runs; the first launch can spend extra time compiling.
+
+Ports from [VODKA](https://github.com/skuza-oss/vodka): QuantumOracle
+[#4693](https://github.com/skuza-oss/vodka/pull/4693), VGLALALA
+[#4651](https://github.com/skuza-oss/vodka/pull/4651) and
+[#4656](https://github.com/skuza-oss/vodka/pull/4656), Nik1313132
+[#4696](https://github.com/skuza-oss/vodka/pull/4696), and Arda Akay
+[#4683](https://github.com/skuza-oss/vodka/pull/4683).
+
 ### Prewarming and Rosetta diagnostics
 
 For the private CrossArch play prefix, close the game and use

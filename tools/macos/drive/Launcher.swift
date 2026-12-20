@@ -321,6 +321,14 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(flags.contains("--parallel-render") == hasWine17)
                 precondition(["--anisotropy","16","--streaming","--native-half","--fence-probe","--real-frames"].allSatisfy(flags.contains))
             }
+            var measured = ultra
+            measured.diagnostics = "GPU timing"
+            measured.streaming = false
+            measured.fence = false
+            let measuredArgs = measured.arguments("--play")
+            precondition(measuredArgs.contains("--gpu-times") && measuredArgs.contains("--parallel-render") == hasWine17)
+            precondition(!measuredArgs.contains("--streaming") && !measuredArgs.contains("--fence-probe"))
+            precondition(!reference.arguments("--play").contains("--parallel-render"))
             ultra.nativeHalf = false
             ultra.streaming = false
             ultra.anisotropy = nil
