@@ -3982,6 +3982,9 @@ mod watch_tests {
         // A block written since is open again: found through the guards.
         // SAFETY: inside the mapped view; its guard is opened by the handler.
         unsafe { std::ptr::write_volatile((start + PAGE) as *mut u8, 1) };
+        // End this test block's Wine hot period so the next refresh rearms it.
+        // Otherwise every refresh within 20 ms correctly reports a new write.
+        guards_mut().hot.remove(&((start + PAGE) / BLOCK));
         out.fill(STALE);
         let later = writes_marked_into(start, end, true, None, &mut out).expect("view");
         assert_eq!(out, [(page, now), (page + 1, later), (page + 2, now)]);
