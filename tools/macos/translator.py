@@ -280,6 +280,13 @@ def main(argv=None):
     one_shot = arm and args.play and mesh_request.is_file()
     if one_shot:
         args.mesh_prune = True
+    timing_request = HOME/"gpu-times-next"
+    time_next = arm and args.play and timing_request.is_file()
+    if time_next:
+        if args.mesh_prune or args.temporal_test:
+            parser.error("The pending GPU baseline needs mesh pruning and temporal tests off")
+        args.gpu_times = True
+        args.no_play_log = False
     if args.mesh_prune and not (arm and (args.play or args.check)):
         parser.error("--mesh-prune requires crossarch play or check")
     if args.parallel_render and not arm:
@@ -527,6 +534,8 @@ def main(argv=None):
         if one_shot:
             mesh_request.unlink()
             print("Mesh pruning enabled for this launch only.", flush=True)
+        if time_next:
+            timing_request.unlink()
         subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
                         "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
                        stderr=subprocess.STDOUT, check=True)

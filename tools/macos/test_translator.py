@@ -413,6 +413,20 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(step.kwargs["env"]["LARP_MESH_DECLARED_PRUNE"], "1")
             t.main(ultra_args)
             self.assertNotIn("LARP_MESH_DECLARED_PRUNE", run.call_args.kwargs["env"])
+            timing = t.HOME/"gpu-times-next"
+            timing.touch()
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                t.main([*ultra_args, "--mesh-prune"])
+            self.assertTrue(timing.exists())
+            t.main([*ultra_args, "--prewarm", "--no-play-log"])
+            warm, launch = run.call_args_list[-2:]
+            self.assertNotIn("LARP_CARD_TIMES", warm.kwargs["env"])
+            self.assertEqual(launch.kwargs["env"]["LARP_CARD_TIMES"], "1")
+            self.assertNotIn("LARP_MESH_DECLARED_PRUNE", launch.kwargs["env"])
+            self.assertTrue(Path(launch.kwargs["stdout"].name).name.startswith("gpu-times-"))
+            self.assertFalse(timing.exists())
+            t.main(ultra_args)
+            self.assertNotIn("LARP_CARD_TIMES", run.call_args.kwargs["env"])
             previous_logs = set(play.glob("*.log"))
             for hud in ("off", "mini", "full", "metal"):
                 run.reset_mock()
