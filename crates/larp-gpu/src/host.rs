@@ -10861,11 +10861,15 @@ impl Host {
         Ok((marks, last))
     }
 
-    /// Whether host queue `of` still has work signalled above `floor` that
-    /// the card has not completed, checked without taking the `waited` or line locks.
+    /// Work behind a wait already issued on the consumer cannot require
+    /// another wait. Skip constructing its resource sets in the first place.
     fn has_flights(&self, of: usize, floor: u64) -> bool {
         let latest = self.signalled[of].load(Ordering::Acquire);
         if latest <= floor {
+            return false;
+        }
+        let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[crate::queues::other(of)];
+        if latest <= waited {
             return false;
         }
         // SAFETY: a plain query.
@@ -10881,6 +10885,12 @@ impl Host {
     fn flights<R>(&self, of: usize, floor: u64, f: impl FnOnce(&[(u64, Option<&Touch>)], u64) -> R) -> Option<R> {
         let latest = self.signalled[of].load(Ordering::Acquire);
         let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[crate::queues::other(of)];
+        // Filter before touch_ref(): a pending flight can otherwise build
+        // its entire resource set while holding the relay's line lock.
+        let floor = floor.max(waited);
+        if latest <= floor {
+            return None;
+        }
         // SAFETY: a plain query.
         let done = unsafe { self.fences[of].GetCompletedValue() };
         let floor = floor.max(done);
@@ -11037,10 +11047,14 @@ impl Host {
         else {
             return;
         };
-        self.order(GRAPHICS, shared, crate::queues::WHY_SHARED);
+        // Both dependencies are on the same monotonically increasing
+        // compute fence. No graphics work intervenes between them.
         if let Some((latest, found)) = untold {
-            let waited = self.order(GRAPHICS, latest, crate::queues::WHY_UNTOLD);
-            crate::queues::untold_textures(GRAPHICS, found, waited);
+            let why = if latest > shared { crate::queues::WHY_UNTOLD } else { crate::queues::WHY_SHARED };
+            let waited = self.order(GRAPHICS, latest.max(shared), why);
+            crate::queues::untold_textures(GRAPHICS, found, waited && latest > shared);
+        } else {
+            self.order(GRAPHICS, shared, crate::queues::WHY_SHARED);
         }
     }
 

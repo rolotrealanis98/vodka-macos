@@ -5009,6 +5009,15 @@ impl<'a> Lower<'a> {
         if LANE_PAIRS.get() {
             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
         }
+        // Stores already use the compact D3D output IDs. Align their
+        // signature before the Metal linker renumbers or reorders them.
+        if !self.linked_vertices.is_empty() {
+            for (e, &(_, cols)) in self.s.outputs.iter_mut().zip(&self.linked_vertices) {
+                e.cols = cols;
+                e.usage &= (1 << cols) - 1;
+            }
+            self.s.outputs.retain(|e| e.cols != 0);
+        }
         super::mesh_link::apply(&mut self.s).map_err(|w| unsupported(0, w))?;
         // LarpCity #6131. When lanes leave a loop independently, the two halves can
         // wait for each other forever, including at an exchange in the loop test itself.
@@ -5097,13 +5106,6 @@ impl<'a> Lower<'a> {
                 self.s.m.remap_pixel_inputs(&map)
                     .ok_or_else(|| unsupported(0, "mesh link would remove a pixel input read"))?;
                 self.s.inputs.retain(|input| input.cols != 0);
-            }
-            if !self.linked_vertices.is_empty() {
-                for (e, &(_, cols)) in self.s.outputs.iter_mut().zip(&self.linked_vertices) {
-                    e.cols = cols;
-                    e.usage &= (1 << cols) - 1;
-                }
-                self.s.outputs.retain(|e| e.cols != 0);
             }
             self.s.finish()
         };

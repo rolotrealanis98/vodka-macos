@@ -245,8 +245,10 @@ fn scoped_translate(source: &[u8], inputs: Vec<SigElement>) -> Result<HostShader
             INPUTS.set(self.0.take());
         }
     }
-    let _restore = Restore(INPUTS.replace(Some(inputs)));
-    super::translate(source)
+    // The D3D size pass runs before Metal linking. Give both passes the
+    // same pixel signature or the first pass sees a depth-only draw.
+    let _restore = Restore(INPUTS.replace(Some(inputs.clone())));
+    super::lower::with_mesh_inputs(inputs, || super::translate(source))
 }
 
 pub(super) fn apply(shader: &mut Shader) -> Result<(), &'static str> {
@@ -437,6 +439,7 @@ fn link_outputs(shader: &mut Shader, inputs: &[SigElement]) -> Result<(), &'stat
 struct Linked {
     clips: Vec<SigElement>,
     packed: Vec<Packed>,
+    written: Vec<SigElement>,
 }
 
 thread_local! {
@@ -484,13 +487,25 @@ fn unread_inputs_out(shader: &mut Shader) -> Result<(), &'static str> {
     let mut next = 0;
     shader.inputs.retain_mut(|i| {
         let keep = read(i) && !left_out(i);
-        // An input that stays as it is keeps every column where it is, whatever it declares.
+        // A packed input follows the mesh remap; an unpacked input keeps
+        // its remaining columns at their original offsets.
         let kept = match packed_to(i, &linked.packed) {
             Some(mask) if keep => {
                 let kept = Kept::of(next, mask);
                 i.usage = kept.moved(i.usage);
                 i.cols = kept.width();
                 kept
+            }
+            _ if keep && i.kind == 0 => {
+                // The first size pass may have shortened this output to
+                // its last read column. Never truncate a live input.
+                if let Some(o) = linked.written.iter().find(|o| {
+                    o.kind == 0 && o.index == i.index && o.name.eq_ignore_ascii_case(&i.name)
+                        && (o.row, o.col) == (i.row, i.col) && o.cols < i.cols
+                }) && i.usage >> o.cols == 0 {
+                    i.cols = o.cols;
+                }
+                Kept::first(next, i.cols)
             }
             _ => Kept::first(next, 4),
         };
@@ -568,7 +583,7 @@ pub fn link_mesh_read(
             }
         }
         let clips = written.iter().filter(|o| o.kind == CLIP_DISTANCE).cloned().collect();
-        UNREAD_OUT.set(Some(Linked { clips, packed }));
+        UNREAD_OUT.set(Some(Linked { clips, packed, written: written.clone() }));
         let _restore = Restore;
         if quad { super::translate_quad_masked(pixel) } else { super::translate(pixel) }?
     };
@@ -827,6 +842,21 @@ mod tests {
         let mut halves = mesh_storing(&outputs, [None, Some(0.0), Some(0.0), Some(0.0)]);
         halves.outputs[2].half = true;
         assert_eq!(unread_columns(&halves, &inputs, &[(1, 1)]), []);
+    }
+
+    #[test]
+    fn shortened_mesh_outputs_only_trim_unread_trailing_pixel_columns() {
+        let output = SigElement { cols: 2, ..sig("TEXCOORD", 3, 0) };
+        for (usage, row, expected) in [(3, 0, 2), (5, 0, 4), (1, 1, 4)] {
+            let mut shader = Shader::new(true);
+            shader.inputs.push(SigElement { usage, row: Some(row), ..sig("texcoord", 3, 0) });
+            UNREAD_OUT.set(Some(Linked { written: vec![output.clone()], ..Linked::default() }));
+            let result = unread_inputs_out(&mut shader);
+            UNREAD_OUT.set(None);
+            result.unwrap();
+            assert_eq!(shader.inputs[0].cols, expected);
+            assert_eq!(shader.inputs[0].usage, usage);
+        }
     }
 
     /// The pixel program follows what the mesh program packed: the columns kept of an input

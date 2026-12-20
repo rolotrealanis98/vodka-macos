@@ -375,6 +375,12 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float spread = max(max(diagonal.x, diagonal.y), max(diagonal.z, diagonal.w))
                  - min(min(diagonal.x, diagonal.y), min(diagonal.z, diagonal.w));
     float weight = 0.44 * smoothstep(threshold, 2.0 * threshold, min(min(dx, dy), spread));
+    // A one-pixel diagonal has two opposite neighbours on the line but
+    // none on either axis. Blending the four axial taps erases it. Fade
+    // out that blend continuously as a diagonal becomes a better match.
+    float diagonalError = min(max(diagonal.x, diagonal.w), max(diagonal.y, diagonal.z));
+    float axialError = min(min(abs(yw-y), abs(ye-y)), min(abs(yn-y), abs(ys-y)));
+    weight *= 1.0 - smoothstep(threshold, 2.0 * threshold, axialError - diagonalError);
     g_dst[pos] = float4(lerp(e_lin, adjacent, weight), center.a);
 #else
 #if SHARPEN_CAS
