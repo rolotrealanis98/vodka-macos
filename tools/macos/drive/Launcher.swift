@@ -218,7 +218,7 @@ struct Launcher: View {
 
     var tools: some View {
         VStack(alignment:.leading,spacing:14) {
-            Text("MetalSharp Wine 16   ·   GPTK 4.0b4").foregroundStyle(muted)
+            Text("MetalSharp Wine \(hasWine17 ? 17 : 16)   ·   GPTK 4.0b4").foregroundStyle(muted)
             HStack {
                 Button("Test runtime") { session.run("--probe") }
                 Button("Prepare shaders") { session.run("--prepare-only") }
@@ -318,6 +318,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(restoredUltra == ultra)
             for action in ["--play","--prepare-only"] {
                 let flags = ultra.arguments(action,options:full)
+                precondition(flags.contains("--parallel-render") == hasWine17)
                 precondition(["--anisotropy","16","--streaming","--native-half","--fence-probe","--real-frames"].allSatisfy(flags.contains))
             }
             ultra.nativeHalf = false

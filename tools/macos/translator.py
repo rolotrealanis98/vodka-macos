@@ -208,7 +208,9 @@ def main(argv=None):
     parser.add_argument("--streaming", action="store_true", help="prepare texture bursts and reuse matching warm pages")
     parser.add_argument("--native-half", action="store_true", help="experimental Metal half-precision shader arithmetic")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
-    parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp 16 classic pipeline caching")
+    parser.add_argument("--pipeline-cache", action="store_true", help="request MetalSharp classic pipeline caching")
+    parser.add_argument("--parallel-render", action="store_true",
+                        help="CrossArch Ultra: split RT preparation and prioritize blocked translators")
     parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8, 12, 16, 24),
                         help="ceiling in GiB for reusing released textures (default: automatic)")
     parser.add_argument("--compact-hud", action="store_true", help="try the shared SDR HUD pass at 1440p")
@@ -272,6 +274,8 @@ def main(argv=None):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
     saved = json.loads(setup.CONFIG.read_text()) if setup.CONFIG.exists() else {}
     arm = args.translator == CROSS
+    if args.parallel_render and not arm:
+        parser.error("--parallel-render requires crossarch")
     name = "MetalSharp-Wine.app" if arm else "MetalSharp-Wine-x86_64.app"
     local = ROOT/"target/macos"/name
     wine_arg = args.wine or (os.getenv("VODKA_ARM_WINE") if arm else None)
@@ -321,7 +325,14 @@ def main(argv=None):
     if args.barrier_after:
         overrides["LARP_MACOS_BARRIER_AFTER"] = "1"
     if args.pipeline_cache:
-        overrides["METALSHARP_PIPELINE_CACHE"] = "1"
+        # Wine 17's native shader store replaces, rather than supplements,
+        # classic archive capture. Leave the existing archives on disk.
+        overrides["METALSHARP_PIPELINE_CACHE"] = "hack" if args.parallel_render else "1"
+    if args.parallel_render:
+        overrides.update(LARP_P78_SPLIT="1", LARP_SUBRENDER_LPT="dynamic",
+                         LARP_LIGHTING_SPLIT="0", LARP_P11_SPLIT="0", LARP_LIGHTING_BOOST="0",
+                         LARP_RT_PHASE_BOOST="1", LARP_HEAP_PASS_HELPERS="4",
+                         LARP_THIN_PRIORITY="demand", LARP_THIN_BOOST="highest", LARP_DSTORAGE_YIELD_MS="1")
     if args.texture_cache_gb:
         overrides["LARP_KEPT_MIPS_MB"] = str(args.texture_cache_gb * 1024)
     if args.compact_hud:

@@ -368,11 +368,17 @@ class Comparison(unittest.TestCase):
                           "--texture-cache-gb", "24", "--line-aa", "--fine-textures", "--anisotropy", "16",
                           "--native-half", "--streaming", "--fence-probe"]
             with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
-                t.main([*ultra_args, "--prewarm"])
+                t.main([*ultra_args, "--prewarm", "--parallel-render", "--pipeline-cache"])
             warm, launch = run.call_args_list
             for step in (warm, launch):
                 env = step.kwargs["env"]
                 self.assertLessEqual(metal.items(), env.items())
+                self.assertEqual(env["LARP_P78_SPLIT"], "1")
+                self.assertEqual(env["LARP_SUBRENDER_WORKERS"], "5")
+                self.assertEqual(env["LARP_THIN_BOOST"], "highest")
+                self.assertEqual(env["LARP_DSTORAGE_YIELD_MS"], "1")
+                self.assertEqual(env["LARP_HEAP_PASS_HELPERS"], "4")
+                self.assertEqual(env["METALSHARP_PIPELINE_CACHE"], "hack")
                 self.assertEqual(env["LARP_RESOLUTION"], "1920x1200")
                 self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
                 self.assertEqual(env["LARP_KEPT_MIPS_MB"], "24576")

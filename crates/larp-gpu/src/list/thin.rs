@@ -48,7 +48,7 @@
 
 use super::*;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::draw::{IndexView, VertexView};
@@ -718,12 +718,26 @@ fn duplicate_current_thread_handle() -> usize {
     0
 }
 
+/// The level a demand boost raises a translator to (`LARP_THIN_BOOST`):
+/// `above` (default, +1) ties with the title's threads, which
+/// `LARP_TITLE_PRIORITY_MAX` caps at +1; `highest` (+2) puts the awaited
+/// translator ahead of them.
+fn boost_level_for(asked: Option<&str>) -> i32 {
+    match asked.map(str::trim) {
+        Some(v) if v == "2" || v.eq_ignore_ascii_case("highest") => 2,
+        _ => 1,
+    }
+}
+
+fn boost_level() -> i32 {
+    static LEVEL: OnceLock<i32> = OnceLock::new();
+    *LEVEL.get_or_init(|| boost_level_for(std::env::var("LARP_THIN_BOOST").ok().as_deref()))
+}
+
 #[cfg(windows)]
-fn set_thread_priority_os(handle: usize, is_self: bool, above_normal: bool) -> bool {
+fn set_thread_level_os(handle: usize, is_self: bool, level: i32) -> bool {
     use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
-    };
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
     let target: HANDLE = if handle != 0 {
         handle as HANDLE
     } else if is_self {
@@ -732,14 +746,22 @@ fn set_thread_priority_os(handle: usize, is_self: bool, above_normal: bool) -> b
     } else {
         return false;
     };
-    let level = if above_normal { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL };
     // SAFETY: `target` is either this thread's pseudo-handle or a live worker handle.
     unsafe { SetThreadPriority(target, level) != 0 }
 }
 
 #[cfg(not(windows))]
-fn set_thread_priority_os(_handle: usize, _is_self: bool, _above_normal: bool) -> bool {
+fn set_thread_level_os(_handle: usize, _is_self: bool, _level: i32) -> bool {
     false
+}
+
+/// [`set_thread_level_os`] for a demand boost: [`boost_level`] or normal (0).
+fn set_demand_priority_os(handle: usize, is_self: bool, boosted: bool) -> bool {
+    set_thread_level_os(handle, is_self, if boosted { boost_level() } else { 0 })
+}
+
+fn set_thread_priority_os(handle: usize, is_self: bool, above_normal: bool) -> bool {
+    set_thread_level_os(handle, is_self, i32::from(above_normal))
 }
 
 struct WorkerCtrl {
@@ -790,7 +812,7 @@ impl WorkerSlot {
     }
 
     fn boost_if_epoch(&self, ep: u64, is_self: bool) -> bool {
-        self.boost_if_epoch_with(ep, is_self, set_thread_priority_os)
+        self.boost_if_epoch_with(ep, is_self, set_demand_priority_os)
     }
 
     fn boost_if_epoch_with(
@@ -879,6 +901,30 @@ fn boost_owner(rec: &Recording) {
     let packed = rec.owner.load(Acquire);
     if let Some((slot, ep)) = unpack_owner(packed) {
         WORKER_SLOTS[slot].boost_if_epoch(ep, false);
+    }
+}
+
+/// How many title threads are blocked on translators now ([`Recording::wait_for_change`]).
+/// Read by the DirectStorage workers' yield (`LARP_DSTORAGE_YIELD_MS`).
+static WAITING_ON_TRANSLATORS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a title thread is blocked on list translators now.
+pub fn translators_awaited() -> bool {
+    WAITING_ON_TRANSLATORS.load(Relaxed) != 0
+}
+
+struct AwaitingTranslators;
+
+impl AwaitingTranslators {
+    fn begin() -> Self {
+        WAITING_ON_TRANSLATORS.fetch_add(1, AcqRel);
+        Self
+    }
+}
+
+impl Drop for AwaitingTranslators {
+    fn drop(&mut self) {
+        WAITING_ON_TRANSLATORS.fetch_sub(1, Release);
     }
 }
 
@@ -1119,6 +1165,7 @@ impl Recording {
         if !whole {
             inner.progress_waiters += 1;
         }
+        let _awaiting = AwaitingTranslators::begin();
         self.waiters.fetch_add(1, AcqRel);
         let (mut inner, result) = self.moved.wait_timeout(inner, timeout).unwrap_or_else(|e| e.into_inner());
         self.waiters.fetch_sub(1, Release);
@@ -1458,6 +1505,7 @@ fn start() {
         early_priority = early_priority(),
         largest_first = by_size,
         priority = prio_mode.label(),
+        boost_level = boost_level(),
         cores = if fast_cores { "fast" } else { "all" },
         "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
     );
@@ -2663,6 +2711,32 @@ mod scheduler_tests {
         assert_eq!(translate_inner::<true>(list, &stream, &abandoned, u64::MAX), (2, false));
         assert_eq!(command_name(Plain::DISPATCH_MESH as u64), "dispatch_mesh");
         assert_eq!(command_name(BARRIER_GROUPS), "barrier_groups");
+    }
+
+    #[test]
+    fn demand_boost_level_defaults_to_above_normal_and_accepts_highest() {
+        for asked in [None, Some(""), Some("above"), Some("1"), Some("normal"), Some("unknown")] {
+            assert_eq!(boost_level_for(asked), 1);
+        }
+        for asked in ["2", "highest", "HIGHEST", " highest "] {
+            assert_eq!(boost_level_for(Some(asked)), 2);
+        }
+    }
+
+    #[test]
+    fn awaiting_translators_guard_tracks_active_waiters() {
+        let before = WAITING_ON_TRANSLATORS.load(Relaxed);
+        {
+            let _a = AwaitingTranslators::begin();
+            assert!(translators_awaited());
+            assert_eq!(WAITING_ON_TRANSLATORS.load(Relaxed), before + 1);
+            {
+                let _b = AwaitingTranslators::begin();
+                assert_eq!(WAITING_ON_TRANSLATORS.load(Relaxed), before + 2);
+            }
+            assert_eq!(WAITING_ON_TRANSLATORS.load(Relaxed), before + 1);
+        }
+        assert_eq!(WAITING_ON_TRANSLATORS.load(Relaxed), before);
     }
 
     #[test]

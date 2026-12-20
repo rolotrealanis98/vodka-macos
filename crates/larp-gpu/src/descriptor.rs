@@ -114,6 +114,11 @@ impl Heap {
             .as_deref()
     }
 
+    /// Keep an already published host heap alive across a helper batch.
+    pub(crate) fn shared_host(&self) -> Option<Arc<host::HostHeap>> {
+        self.host.get()?.clone()
+    }
+
     /// The handle of descriptor `index` of this heap.
     pub(crate) fn handle(&self, index: u32) -> Option<u64> {
         let step = u64::from(increment(self.desc.kind)?);
