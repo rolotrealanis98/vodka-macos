@@ -401,6 +401,18 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(env["LARP_MESH_DECLARED_PRUNE"], "1")
                 for key in ("LARP_HEAP_PASS_HELPERS", "LARP_RT", "LARP_FRAME_GENERATION", "METALSHARP_PIPELINE_CACHE"):
                     self.assertEqual(env[key], serial[key])
+            request = t.HOME/"mesh-prune-next"
+            request.touch()
+            with patch.object(t.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "prewarm")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    t.main([*ultra_args, "--prewarm"])
+            self.assertTrue(request.exists())
+            t.main([*ultra_args, "--prewarm"])
+            self.assertFalse(request.exists())
+            for step in run.call_args_list[-2:]:
+                self.assertEqual(step.kwargs["env"]["LARP_MESH_DECLARED_PRUNE"], "1")
+            t.main(ultra_args)
+            self.assertNotIn("LARP_MESH_DECLARED_PRUNE", run.call_args.kwargs["env"])
             previous_logs = set(play.glob("*.log"))
             for hud in ("off", "mini", "full", "metal"):
                 run.reset_mock()

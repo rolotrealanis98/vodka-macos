@@ -276,6 +276,10 @@ def main(argv=None):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
     saved = json.loads(setup.CONFIG.read_text()) if setup.CONFIG.exists() else {}
     arm = args.translator == CROSS
+    mesh_request = HOME/"mesh-prune-next"
+    one_shot = arm and args.play and mesh_request.is_file()
+    if one_shot:
+        args.mesh_prune = True
     if args.mesh_prune and not (arm and (args.play or args.check)):
         parser.error("--mesh-prune requires crossarch play or check")
     if args.parallel_render and not arm:
@@ -519,6 +523,10 @@ def main(argv=None):
     if not args.no_play_log:
         print(f"Recording {args.translator} to {log}", flush=True)
     with (open(os.devnull, "wb") if args.no_play_log else log.open("xb")) as stream:
+        # Consume only after the runtime probe and prewarm succeeded.
+        if one_shot:
+            mesh_request.unlink()
+            print("Mesh pruning enabled for this launch only.", flush=True)
         subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
                         "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
                        stderr=subprocess.STDOUT, check=True)
