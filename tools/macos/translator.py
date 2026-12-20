@@ -26,6 +26,7 @@ RENDER_SCALES = {
     "1440p": {"960p": "0.66666667", "1080p": "0.75"},
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
+KERNELS = ROOT / "target/macos/arm64ec/vodka_arm64ec.dll"
 CROSS = "crossarch"
 DLL = "libcrossarchitecture.dll"
 SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
@@ -249,7 +250,15 @@ def main(argv=None):
     mode.add_argument("--run", metavar="PAIR", help="launch one side of a named Series S comparison")
     mode.add_argument("--play", action="store_true",
                       help="play with your regular save, sound and controller in a private Wine prefix")
+    parser.add_argument("--arm64ec", action="store_true",
+                        help="use native batch operations in an isolated CrossArch profile")
     args = parser.parse_args(argv)
+    if args.arm64ec:
+        if args.translator != CROSS or not (args.play or args.run or args.prepare_only):
+            parser.error("--arm64ec requires crossarch with --play, --run or --prepare-only")
+        if not KERNELS.is_file():
+            raise ValueError("Build the ARM64EC DLL with tools/macos/arm64ec/build.sh first.")
+    variant = "crossarch-ec" if args.arm64ec else args.translator
     if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
         parser.error("--no-play-log requires play or check without diagnostics")
     if args.temporal_test and not ((args.play or args.check) and args.real_frames and
@@ -409,6 +418,8 @@ def main(argv=None):
         with BINARY.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
             if binary.find(b"VODKA_COMPARE_TRANSLATOR") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for in-process translator checks.")
+            if args.arm64ec and binary.find(b"VODKA_ARM64EC") < 0:
+                raise ValueError("Rebuild the macdev executable with ARM64EC support first.")
             if history and binary.find(b"LARP_MACOS_DRAW_HISTORY") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for draw history support.")
             if args.mesh_prune and binary.find(b"LARP_MESH_DECLARED_PRUNE") < 0:
@@ -420,11 +431,11 @@ def main(argv=None):
                         d3dmetal=setup.digest(lib/"external/D3DMetal.framework/Versions/A/D3DMetal"),
                         fxc=setup.digest(fxc), settings={**SETTINGS, **overrides})
         if args.play or args.prepare_only:
-            home = base/".play"/args.translator
+            home = base/".play"/variant
         else:
             pair = base/args.run
             cache = Path("cache")/f"d3dmetal-{version}"/"pipelines"
-            home = pair_home(pair, args.translator, manifest, HOME/"data",
+            home = pair_home(pair, variant, manifest, HOME/"data",
                              HOME/cache if args.prewarm else None)
     else:
         home = base/".probes"/args.translator
@@ -453,6 +464,15 @@ def main(argv=None):
         if setup.digest(staged) != manifest["binary"]:
             raise ValueError("Shared build changed during the probe. Retry with the finished build.")
         staged.replace(private_bin/"vodka.exe")
+        if args.arm64ec:
+            dll = Path(temp)/KERNELS.name
+            shutil.copy2(KERNELS, dll)
+            digest = setup.digest(dll)
+            if digest != setup.digest(KERNELS):
+                raise ValueError("ARM64EC DLL changed during staging. Retry after building.")
+            dll.replace(private_bin/KERNELS.name)
+            (home/"arm64ec.sha256").write_text(digest + "\n")
+            env["VODKA_ARM64EC"] = "1"
     (private_bin/"nvngx_dlss.dll").touch(exist_ok=True)
     env["VODKA_COMPARE_BIN"] = str(private_bin)
     (home/"probe.txt").write_text(f"{wine}\n{lib}\n{evidence}")
@@ -528,7 +548,7 @@ def main(argv=None):
         shutil.copytree(pair/"seed", home/"data")
         log = home/"game.log"
     if not args.no_play_log:
-        print(f"Recording {args.translator} to {log}", flush=True)
+        print(f"Recording {variant} to {log}", flush=True)
     with (open(os.devnull, "wb") if args.no_play_log else log.open("xb")) as stream:
         # Consume only after the runtime probe and prewarm succeeded.
         if one_shot:
