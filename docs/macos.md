@@ -50,10 +50,13 @@ x86_64-w64-mingw32-gcc -O2 tools/macos/pad-probe.c -lxinput -o target/macos/pad-
 sh -c '. tools/macos/env.sh; "$WINE" "$ROOT/target/macos/pad-probe.exe" 15' tools/macos/check.sh
 ```
 
-### Performance Ultra on Wine 17
+### Performance Ultra runtime comparisons
 
-With `target/macos/wine17/MetalSharp-Wine.app` installed, the native launcher
-selects Wine 17 and adds `--parallel-render` to Performance Ultra (24).
+The native launcher prefers Wine 16, falling back to Wine 17 if needed.
+Performance Ultra (24) uses classic pipeline caching on both. For a runtime
+comparison change only `--wine`, warm each cache and repeat the same route.
+The launcher leaves the experimental `--parallel-render` option off.
+With that option enabled from the command line:
 CrossArch keeps the five original recording contexts and async compute.
 The verified retail build can divide RT acceleration-structure preparation
 between two existing workers. Check for `phase=78 split: installed` in the
@@ -62,10 +65,8 @@ The separate lighting and post-pass splits stay off in this preset.
 
 Large descriptor batches can use four helpers. A blocked command list can
 raise the translator's priority, and storage workers may yield for up to
-1 ms after publishing a read. With `--pipeline-cache`, this preset requests
-Wine 17's native Metal store mode (`hack`, up to 8 GiB per store) instead of
-classic archive capture. Existing classic archives remain on disk. Compare
-warmed runs; the first launch can spend extra time compiling.
+1 ms after publishing a read. `--pipeline-cache` still selects classic
+archive capture so scheduling experiments do not also change cache mode.
 
 Ports from [VODKA](https://github.com/skuza-oss/vodka): QuantumOracle
 [#4693](https://github.com/skuza-oss/vodka/pull/4693), VGLALALA

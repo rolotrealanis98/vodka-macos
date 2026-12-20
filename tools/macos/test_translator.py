@@ -378,7 +378,7 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(env["LARP_THIN_BOOST"], "highest")
                 self.assertEqual(env["LARP_DSTORAGE_YIELD_MS"], "1")
                 self.assertEqual(env["LARP_HEAP_PASS_HELPERS"], "4")
-                self.assertEqual(env["METALSHARP_PIPELINE_CACHE"], "hack")
+                self.assertEqual(env["METALSHARP_PIPELINE_CACHE"], "1")
                 self.assertEqual(env["LARP_RESOLUTION"], "1920x1200")
                 self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
                 self.assertEqual(env["LARP_KEPT_MIPS_MB"], "24576")

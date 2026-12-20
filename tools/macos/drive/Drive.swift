@@ -6,9 +6,9 @@ let home = files.homeDirectoryForCurrentUser
 let root = home.appendingPathComponent("Documents/GitHub/personal/vodka-macos-rolo")
 let profile = home.appendingPathComponent(".cache/vodka-macos/profiles/crossarch-ultra")
 let playHome = profile.appendingPathComponent("translator-comparison/.play/crossarch")
+let wine16 = root.appendingPathComponent("target/macos/wine16/MetalSharp-Wine.app")
 let wine17 = root.appendingPathComponent("target/macos/wine17/MetalSharp-Wine.app")
-let hasWine17 = FileManager.default.isExecutableFile(atPath:wine17.appendingPathComponent("Contents/MacOS/wine").path)
-let wine = hasWine17 ? wine17 : root.appendingPathComponent("target/macos/wine16/MetalSharp-Wine.app")
+let wine = files.isExecutableFile(atPath:wine16.appendingPathComponent("Contents/MacOS/wine").path) ? wine16 : wine17
 let fsr = root.appendingPathComponent("target/macos/fsr4-2f65640")
 let logFile = profile.appendingPathComponent("drive-launcher.log")
 let lock = profile.appendingPathComponent("launch.lock")
@@ -145,12 +145,6 @@ struct Configuration: Codable, Equatable {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
                  "--output",outputSize,"--render-mode",renderMode,"--fps",String(fps)]
         if cache { a.append("--pipeline-cache") }
-        // Profiling and the stability variants must exercise the same renderer.
-        var ultra = Configuration(24)
-        ultra.diagnostics = diagnostics
-        ultra.streaming = streaming
-        ultra.fence = fence
-        if hasWine17 && self == ultra { a.append("--parallel-render") }
         if let textureCacheGB { a += ["--texture-cache-gb", String(textureCacheGB)] }
         if !generated { a.append("--real-frames") }
         switch detail {

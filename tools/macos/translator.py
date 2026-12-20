@@ -325,9 +325,8 @@ def main(argv=None):
     if args.barrier_after:
         overrides["LARP_MACOS_BARRIER_AFTER"] = "1"
     if args.pipeline_cache:
-        # Wine 17's native shader store replaces, rather than supplements,
-        # classic archive capture. Leave the existing archives on disk.
-        overrides["METALSHARP_PIPELINE_CACHE"] = "hack" if args.parallel_render else "1"
+        # Hold cache mode constant when comparing Wine or scheduler changes.
+        overrides["METALSHARP_PIPELINE_CACHE"] = "1"
     if args.parallel_render:
         overrides.update(LARP_P78_SPLIT="1", LARP_SUBRENDER_LPT="dynamic",
                          LARP_LIGHTING_SPLIT="0", LARP_P11_SPLIT="0", LARP_LIGHTING_BOOST="0",
