@@ -15,6 +15,8 @@
     (0xf133e35efed2a48a, OptProfile::AggressiveSinkRemat),
     (0xdf11dcd012cd7382, OptProfile::BalancedRematWide),
     (0x0a5ecfee6b79e13b, OptProfile::AggressiveSinkRemat),
+    (0x888af37a584acf98, OptProfile::AggressiveSinkRemat),
+    (0x2889c21328c69e58, OptProfile::AggressiveSinkRemat),
     (0xa3d1a26ad0c8c2cd, OptProfile::NoFixed),
     (0x1c8165626a581de4, OptProfile::NoHoist),
     (0x20b78ee12ecdb57d, OptProfile::BalancedSinkRemat),

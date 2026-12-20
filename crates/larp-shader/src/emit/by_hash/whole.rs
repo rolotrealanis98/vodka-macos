@@ -57,6 +57,15 @@
     // CS_GenerateShadowMasks_HairOnly (0a5ecfee6b79e13b) at other offsets.
     (0xbc76_c37f_9fa3_672b, Rule::WaveWide),
     (0x12b0_005a_30bc_18a9, Rule::WaveWide),
+    // CS_GenerateShadowMasksHairOnly_SampleHairScreenSpace and
+    // CS_GenerateShadowMasks_SampleHairScreenSpace (active with rt_local_shadows=medium):
+    // same 8 x 8-pixel tile reductions (0x4bd8-0x4c78 / 0x4ba8-0x4c48), first-lane atomics
+    // (0x4df4-0x4ec8 / 0x4dc4-0x4e98), and LDS tile-index exchange (0x4fa8/0x4fcc / 0x4f78/0x4f9c).
+    // Without WaveWide, emit_forms falls into deep without_skips, stripping the non-hair tile
+    // early-out (0x007c: s_cbranch_execz label_7268) and running the full 24 KB local-light loop
+    // on every tile of the screen (~11 ms/frame on RTX 3080 Ti).
+    (0x888a_f37a_584a_cf98, Rule::WaveWide),
+    (0x2889_c213_28c6_9e58, Rule::WaveWide),
     // CS_ProjDecalResolve_Vectorized (64 x 1 x 1: an 8 x 8 pixel tile). 0x398: s80 is the
     // number of lanes inside the target (`s_bcnt1_i32_b64` of EXEC after the bounds test).
     // Each round of the decal loop (0x1c30) takes the lowest decal of every lane's own mask

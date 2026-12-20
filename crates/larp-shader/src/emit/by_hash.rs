@@ -649,6 +649,15 @@ const EXCHANGED_ADDS: &[u64] = include!("by_hash/exchanged_adds.rs");
 /// start but not its end. What the program reads past its view: with the entries.
 const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs");
 
+type WaveRanges = &'static [(usize, usize)];
+const LOCAL_WAVE_BODY: &[(u64, WaveRanges)] = include!("by_hash/local_wave_body.rs");
+
+impl Lowering {
+    pub(super) fn local_at(&self, offset: usize) -> bool {
+        self.local_wave_body.iter().any(|&(from, to)| (from..to).contains(&offset))
+    }
+}
+
 /// The lowering details switched on for one program. The default switches nothing on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Lowering {
@@ -670,6 +679,7 @@ pub(super) struct Lowering {
     pub exchanged_adds: bool,
     /// [`BOUNDED_SCALAR_READS`].
     pub bounded_scalar_reads: bool,
+    pub local_wave_body: WaveRanges,
     /// Table view containing a scalar unsigned UAV: user-data index and table dword.
     pub uint_buffer: Option<(u8, u32)>,
     /// Table view read through typed loads of three 32-bit channels (stride 12), which the
@@ -693,6 +703,9 @@ fn lowering_of(h: u64) -> Lowering {
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
+        local_wave_body: LOCAL_WAVE_BODY.iter()
+            .find(|e| e.0 == h && super::host_uses_wave32())
+            .map_or(&[], |e| e.1),
         uint_buffer: classifier_flags(h, classifier_uint()),
         // ShadowTileClassify reads the tiles' bounds through a stride-12 typed view (table of user
         // data 5, its descriptor 2), where D3DMetal gives (x, 0, 0, w): off unless asked.
@@ -757,6 +770,7 @@ thread_local! {
             ordered_views: false,
             exchanged_adds: false,
             bounded_scalar_reads: false,
+            local_wave_body: &[],
             uint_buffer: None,
             rgb32_buffer: None,
         }) };
@@ -951,7 +965,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, uint_buffer, rgb32_buffer,
+            bounded_scalar_reads, uint_buffer, rgb32_buffer, local_wave_body,
         } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -975,6 +989,11 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         // as it was.
         if bounded_scalar_reads {
             f.u64(9);
+        }
+        for (i, &(from, to)) in local_wave_body.iter().enumerate() {
+            f.u64(if i == 0 { 14 } else { 17 });
+            f.usize(from);
+            f.usize(to);
         }
         if let Some((user_data, dword)) = rgb32_buffer {
             f.u64(10);
@@ -1205,8 +1224,34 @@ mod loops_open_tests {
     }
 
     #[test]
+    fn shadow_sampling_keeps_the_reduction_and_atomics_wave_wide() {
+        for &(h, ranges) in LOCAL_WAVE_BODY {
+            assert_eq!(rule_of(h), Some(Rule::WaveWide));
+            assert!(idle_lds_reads_of(h));
+            super::super::lower::with_forced_wave32(|| {
+                let l = lowering_of(h);
+                assert_eq!(l.local_wave_body, ranges);
+                for &(start, end) in ranges {
+                    assert!(!l.local_at(start - 1));
+                    assert!(l.local_at(start));
+                    assert!(l.local_at(end - 1));
+                    assert!(!l.local_at(end));
+                }
+                if matches!(h, 0x888a_f37a_584a_cf98 | 0x2889_c213_28c6_9e58) {
+                    assert_eq!(ranges.len(), 2);
+                    for pc in [0x4bd8, 0x4df4, 0x4fa8, 0x4fcc] {
+                        assert!(!l.local_at(pc));
+                    }
+                }
+            });
+            super::super::lower::with_lane_pairs(|| assert!(lowering_of(h).local_wave_body.is_empty()));
+        }
+    }
+
+    #[test]
     fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 15] = [
+        let tables: [(&str, Vec<u64>); 16] = [
+            ("LOCAL_WAVE_BODY", LOCAL_WAVE_BODY.iter().map(|e| e.0).collect()),
             ("TABLE", TABLE.iter().map(|e| e.0).collect()),
             ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
             ("PROFILES", PROFILES.iter().map(|e| e.0).collect()),
