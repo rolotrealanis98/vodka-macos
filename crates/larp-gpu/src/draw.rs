@@ -12978,6 +12978,7 @@ mod picks_tests {
 mod lasts_tests {
     use super::{
         BUILT_KEEP_BYTES, BUILT_POOL_BUDGET_BYTES, BUILT_POOL_MOST, Built, BuiltPool, Counts, LASTS_SHIFT, Lasts, OWED,
+        SingleSlots, State,
     };
 
     #[test]
