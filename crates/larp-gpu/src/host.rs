@@ -7452,6 +7452,18 @@ fn late_line(frames: f64) {
     }
     {
         let w: Vec<f64> = LATE_WAITED.iter().map(|w| w.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames).collect();
+        if larp_core::host::on_macos() {
+            tracing::info!(
+                sync_ms = format_args!("{:.2}", w[WHY_SYNC]),
+                value_ms = format_args!("{:.2}", w[WHY_VALUE]),
+                stale_ms = format_args!("{:.2}", w[WHY_STALE]),
+                read_ms = format_args!("{:.2}", w[WHY_READ]),
+                step_ms = format_args!("{:.2}", w[WHY_RUN]),
+                backlog_ms = format_args!("{:.2}", w[WHY_MOST]),
+                fence_ms = format_args!("{:.2}", w[WHY_FENCE]),
+                "macOS submission settle waits per frame"
+            );
+        }
         tracing::debug!(
             "of the waiting for the card in settles, per frame, by what settled: a synchronous submission or present {:.1} ms, \
              a wait for a memory value {:.1}, title memory changed under shader writes {:.1}, \

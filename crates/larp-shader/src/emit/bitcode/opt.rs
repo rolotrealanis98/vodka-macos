@@ -3577,10 +3577,6 @@ impl Module {
         Some(bits)
     }
 
-    fn widened_half_source(&self, bits: V) -> Option<V> {
-        self.rounded_half_source(self.unpack_half_word(bits)?)
-    }
-
     fn low_ones_width(&self, v: V) -> Option<V> {
         let &Op::Bin(Bin::Sub, shifted, one) = self.op_of(v)? else {
             return None;
@@ -3985,10 +3981,20 @@ impl Module {
             return self.replace_with_umin(i, x, 64, changed);
         }
         let v = V::Inst(i);
-        if self.fast_fp
-            && let Some(bits) = self.unary_arg(v, "dx.op.legacyF16ToF32", 131)
+        if let Some(bits) = self.unary_arg(v, "dx.op.legacyF16ToF32", 131)
+            && let Some(word) = self.unpack_half_word(bits)
         {
-            return self.widened_half_source(bits);
+            if self.fast_fp && let Some(source) = self.rounded_half_source(word) {
+                return Some(source);
+            }
+            // DXIL opcode 131 reads only bits 0..15. Forward the original
+            // word even for a native half or a buffer load. Keep the actual
+            // conversion (including half rounding and special values).
+            if word != bits && let Op::Call(_, args) = &mut self.insts[i as usize].op {
+                args[1] = word;
+                *changed = true;
+            }
+            return None;
         }
         if let Some(bits) = self.unary_arg(v, "dx.op.unaryBits.i32", 31) {
             if let Some((32, bits)) = self.int_k(bits) {
@@ -15142,6 +15148,36 @@ mod tests {
 
         assert!(m.blocks[b].body.is_empty());
         assert!(m.funcs.is_empty());
+    }
+
+    #[test]
+    fn packed_widen_reuses_the_input_word_without_relaxing_precision() {
+        let mut s = Shader::new(false);
+        s.m.set_fast_fp(false);
+        let b = s.entry;
+        let src = s.m.global("src", s.t.i32, 3);
+        let dst = s.m.global("dst", s.t.f32, 3);
+        let a = s.m.load(b, src);
+        let z = s.m.load(b, src);
+        let mask = s.m.i32(0xffff);
+        let shift = s.m.i32(16);
+        let lo = s.m.bin(b, Bin::And, a, mask);
+        let hi = s.m.bin(b, Bin::Shl, z, shift);
+        let packed = s.m.bin(b, Bin::Or, hi, lo);
+        let high = s.m.bin(b, Bin::LShr, packed, shift);
+        let overlap = s.m.bin(b, Bin::Or, a, z);
+        for bits in [packed, high, overlap] {
+            let widened = s.op(b, "legacyF16ToF32", Attr::ReadNone, s.t.f32, 131, &[bits]);
+            s.m.store(b, dst, widened);
+        }
+        s.m.terminate(b, Term::Ret);
+        s.m.optimise(FOLD | DEAD | INT_RANGE | IDIOMS);
+        let words: Vec<_> = calls(&s.m, b, "dx.op.legacyF16ToF32").into_iter()
+            .map(|v| s.m.unary_arg(v, "dx.op.legacyF16ToF32", 131).unwrap())
+            .collect();
+        assert_eq!(words, [a, z, overlap]);
+        assert!(!s.m.blocks[b].body.iter().any(|&i| matches!(s.m.insts[i as usize].op,
+            Op::Bin(Bin::Shl | Bin::LShr | Bin::And, ..))));
     }
 
     #[test]
