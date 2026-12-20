@@ -3547,15 +3547,16 @@ impl Module {
         self.unary_arg(v, "dx.op.legacyF32ToF16", 130)
     }
 
-    /// The widening conversion consumes only the low half of its operand.
-    fn widened_half_source(&self, bits: V) -> Option<V> {
+    /// Recover the word supplying the low 16 bits of a packed register.
+    /// Only the low bits are equivalent: callers must still truncate.
+    fn unpack_half_word(&self, bits: V) -> Option<V> {
         let bits = self.and_mask(bits, 0xffff).unwrap_or(bits);
         if let Some(&Op::Bin(Bin::LShr, packed, shift)) = self.op_of(bits)
             && self.int_value(shift) == Some(16)
         {
             let high = |v| match self.op_of(v) {
                 Some(&Op::Bin(Bin::Shl, x, n)) if self.int_value(n) == Some(16) => {
-                    self.rounded_half_source(x)
+                    Some(x)
                 }
                 _ => None,
             };
@@ -3570,11 +3571,14 @@ impl Module {
         }
         if let Some(&Op::Bin(Bin::Or, a, b)) = self.op_of(bits) {
             return [(a, b), (b, a)].into_iter().find_map(|(a, b)| {
-                self.rounded_half_source(a)
-                    .filter(|_| self.low_bits_zero(b, 16, 6))
+                self.low_bits_zero(b, 16, 6).then_some(a)
             });
         }
-        self.rounded_half_source(bits)
+        Some(bits)
+    }
+
+    fn widened_half_source(&self, bits: V) -> Option<V> {
+        self.rounded_half_source(self.unpack_half_word(bits)?)
     }
 
     fn low_ones_width(&self, v: V) -> Option<V> {
@@ -5428,6 +5432,17 @@ impl Module {
                             return Some(self.k(ty, to, k));
                         }
                         // Widened and narrowed again.
+                        // A native half can feed another half operation without
+                        // materializing the packed VGPR between the two.
+                        if op == Cast::Trunc && to == 16
+                            && self.int_bits(self.type_of(x)) == Some(32)
+                            && let Some(word) = self.unpack_half_word(x)
+                            && word != x
+                        {
+                            self.insts[i as usize].op = Op::Cast(Cast::Trunc, word);
+                            *changed = true;
+                            return None;
+                        }
                         if op == Cast::Trunc
                             && let Some((Cast::ZExt | Cast::SExt, z)) = through
                             && self.type_of(z) == ty
@@ -15127,6 +15142,42 @@ mod tests {
 
         assert!(m.blocks[b].body.is_empty());
         assert!(m.funcs.is_empty());
+    }
+
+    #[test]
+    fn native_half_unpack_preserves_overlapping_bits() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let t16 = m.int(16);
+        let t32 = m.int(32);
+        let ptr = m.global("halves", t16, 3);
+        let lo = m.load(b, ptr);
+        let hi = m.load(b, ptr);
+        let a = m.cast(b, Cast::ZExt, lo, t32);
+        let z = m.cast(b, Cast::ZExt, hi, t32);
+        let n = m.i32(16);
+        let upper = m.bin(b, Bin::Shl, z, n);
+        for (l, r) in [(a, upper), (upper, a)] {
+            let packed = m.bin(b, Bin::Or, l, r);
+            let shifted = m.bin(b, Bin::LShr, packed, n);
+            for word in [packed, shifted] {
+                let half = m.cast(b, Cast::Trunc, word, t16);
+                m.store(b, ptr, half);
+            }
+        }
+        let sign = m.cast(b, Cast::SExt, lo, t32);
+        let overlap = m.bin(b, Bin::Or, sign, upper);
+        let high = m.bin(b, Bin::LShr, overlap, n);
+        assert_eq!(m.unpack_half_word(high), None);
+        let overlap = m.bin(b, Bin::Or, a, z);
+        assert_eq!(m.unpack_half_word(overlap), None);
+        m.terminate(b, Term::Ret);
+        m.optimise(INT_RANGE | FOLD);
+        let stores: Vec<_> = m.blocks[b].body.iter().filter_map(|&i| match m.insts[i as usize].op {
+            Op::Store(_, v) => Some(v),
+            _ => None,
+        }).collect();
+        assert_eq!(stores, [lo, hi, lo, hi]);
     }
 
     #[test]

@@ -1029,14 +1029,16 @@ fn dedup_globals(kept: &mut Vec<Global>) {
 /// either step. When it is off, only the exact-duplicate removal and
 /// `FULL` collapse below run.
 fn dedup_globals_with(kept: &mut Vec<Global>, merge_enabled: bool) {
-    if merge_enabled && kept.len() > 1 {
-        if kept.contains(&FULL) {
-            // `FULL` covers every non-split entry; split halves keep
-            // their pairing beside it.
-            kept.retain(|&g| has_split(g));
-            kept.insert(0, FULL);
-            return;
-        }
+    if kept.len() <= 1 {
+        return;
+    }
+    if kept.contains(&FULL) {
+        // FULL cannot replace a split half, even with merging disabled.
+        kept.retain(|&g| has_split(g));
+        kept.insert(0, FULL);
+        return;
+    }
+    if merge_enabled {
         // 1. Merge entries with identical sync masks when neither uses
         //    `NO_ACCESS` and the combined access pair still satisfies
         //    `Global::global_takes()`.
@@ -1091,18 +1093,14 @@ fn dedup_globals_with(kept: &mut Vec<Global>, merge_enabled: bool) {
         }
         return;
     }
-    if kept.len() <= 1 {
-        return;
-    }
-    if kept.contains(&FULL) {
-        kept.clear();
-        kept.push(FULL);
-        return;
-    }
+    remove_exact_duplicates(kept);
+}
+
+fn remove_exact_duplicates(kept: &mut Vec<Global>) {
     let mut write = 0;
     for read in 0..kept.len() {
         let g = kept[read];
-        if !kept[..write].contains(&g) {
+        if has_split(g) || !kept[..write].contains(&g) {
             kept[write] = g;
             write += 1;
         }
@@ -1215,8 +1213,16 @@ impl Read {
         self.host_access();
         dedup_globals(&mut self.kept);
         if compute {
+            let mut remapped = false;
             for global in &mut self.kept {
-                *global = sanitize_compute_global(global);
+                let mapped = sanitize_compute_global(global);
+                remapped |= mapped != *global;
+                *global = mapped;
+            }
+            // Pixel and compute waits can now name the exact same queue
+            // dependency. Do not widen access or merge split pairs here.
+            if remapped && self.kept.len() > 1 {
+                remove_exact_duplicates(&mut self.kept);
             }
             for texture in &mut self.textures {
                 *texture = sanitize_compute_texture(texture);
@@ -3138,6 +3144,28 @@ mod tests {
         let mut off_full = vec![g1, FULL, g2];
         dedup_globals_with(&mut off_full, false);
         assert_eq!(off_full, vec![FULL]);
+        let split = Global { sync: [SYNC_SPLIT, SYNC_COMPUTE_SHADING], ..g1 };
+        for merge in [false, true] {
+            let mut halves = vec![split, g1, split, FULL];
+            dedup_globals_with(&mut halves, merge);
+            assert_eq!(halves, [FULL, split, split]);
+            let mut halves = vec![split, split];
+            dedup_globals_with(&mut halves, merge);
+            assert_eq!(halves, [split, split]);
+        }
+    }
+
+    #[test]
+    fn compute_queue_deduplicates_only_after_stage_mapping() {
+        let g = Global { sync: [SYNC_COMPUTE_SHADING; 2], access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE] };
+        let pixel = Global { sync: [SYNC_COMPUTE_SHADING, SYNC_PIXEL_SHADING], ..g };
+        for compute in [false, true] {
+            let mut read = Read::default();
+            read.keep(g);
+            read.keep(pixel);
+            read.prepare_for_list(compute);
+            assert_eq!(read.kept, if compute { vec![g] } else { vec![g, pixel] });
+        }
     }
 
     #[test]
