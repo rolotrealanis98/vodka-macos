@@ -333,6 +333,9 @@ def main(argv=None):
                          LARP_LIGHTING_SPLIT="0", LARP_P11_SPLIT="0", LARP_LIGHTING_BOOST="0",
                          LARP_RT_PHASE_BOOST="1", LARP_HEAP_PASS_HELPERS="4",
                          LARP_THIN_PRIORITY="demand", LARP_THIN_BOOST="highest", LARP_DSTORAGE_YIELD_MS="1")
+    else:
+        # An unset helper count auto-starts a pool even on the serial path.
+        overrides["LARP_HEAP_PASS_HELPERS"] = "0"
     if args.texture_cache_gb:
         overrides["LARP_KEPT_MIPS_MB"] = str(args.texture_cache_gb * 1024)
     if args.compact_hud:

@@ -383,7 +383,11 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
                 self.assertEqual(env["LARP_KEPT_MIPS_MB"], "24576")
                 self.assertNotIn("LARP_BARRIER_PRUNE", env)
-            t.main([*ultra_args, "--learn-stalls"])
+            t.main([*ultra_args, "--learn-stalls", "--pipeline-cache"])
+            serial = run.call_args.kwargs["env"]
+            self.assertEqual(serial["LARP_HEAP_PASS_HELPERS"], "0")
+            self.assertEqual(serial["METALSHARP_PIPELINE_CACHE"], "1")
+            self.assertTrue({"LARP_P78_SPLIT", "LARP_THIN_BOOST", "LARP_DSTORAGE_YIELD_MS"}.isdisjoint(serial))
             self.assertEqual(run.call_args.kwargs["env"]["LARP_MACOS_HITCH_REPLAY"], "1")
             previous_logs = set(play.glob("*.log"))
             for hud in ("off", "mini", "full", "metal"):
