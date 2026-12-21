@@ -111,15 +111,26 @@ impl Module {
         if !uniform_strict && !allow_wave_skip {
             return;
         }
-        self.guard_material_work_with(uniform_strict, allow_wave_skip, allow_loops);
+        let mode = if !self.pixel_stage && crate::emit::host_metal() {
+            static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            MODE.get_or_init(|| std::env::var("LARP_MACOS_COMPUTE_BRANCH").unwrap_or_default()).as_str()
+        } else {
+            ""
+        };
+        self.guard_material_work_mode(uniform_strict, allow_wave_skip, allow_loops, mode);
     }
 
+    #[cfg(test)]
     pub(crate) fn guard_material_work_with(
         &mut self,
         allow_uniform: bool,
         allow_wave_skip: bool,
         allow_loops: bool,
     ) {
+        self.guard_material_work_mode(allow_uniform, allow_wave_skip, allow_loops, "");
+    }
+
+    fn guard_material_work_mode(&mut self, allow_uniform: bool, allow_wave_skip: bool, allow_loops: bool, mode: &str) {
         let allow_wave_skip = allow_wave_skip && !self.pixel_stage;
         if (!allow_uniform && !allow_wave_skip)
             || self.blocks.is_empty()
@@ -144,6 +155,29 @@ impl Module {
         }
 
         let mut remaining = MAX_GATES_PER_SHADER;
+        let profile = !self.pixel_stage && matches!(mode, "profile" | "1");
+        let mut counts = [0usize; 7];
+        if profile {
+            for &id in self.blocks.iter().flat_map(|block| &block.body) {
+                counts[0] += 1;
+                match &self.insts[id as usize].op {
+                    Op::Select(..) => counts[1] += 1,
+                    Op::Call(f, _) => {
+                        let name = self.funcs[*f as usize].name.as_str();
+                        if name.starts_with("dx.op.textureLoad.") || name.starts_with("dx.op.sample")
+                            || name.starts_with("dx.op.textureGather") {
+                            counts[2] += 1;
+                        } else if name.contains("BufferLoad.") || name.starts_with("dx.op.bufferLoad.")
+                            || name.starts_with("dx.op.cbufferLoad") {
+                            counts[3] += 1;
+                        } else if name.starts_with("dx.op.wave") {
+                            counts[4] += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let orig_blocks = self.blocks.len();
         for b in 0..orig_blocks {
             if remaining == 0 {
@@ -206,10 +240,29 @@ impl Module {
                 }
                 start = end;
             }
-            if let Some((_, gate)) = best {
+            if let Some((_, mut gate)) = best {
+                if profile && gate.dynamic_uniform {
+                    counts[5] += gate.moved.len();
+                    counts[6] += gate.moved.iter().filter(|&&i| {
+                        self.safe_speculative_op(i, &effects).is_some_and(|(_, _, mem)| mem)
+                    }).count();
+                    // Compute only: branch on the original lane predicate and join
+                    // via PHIs. Only private, derivative- and wave-free work moves.
+                    // No lane needs the skipped result; stores and barriers remain
+                    // in the common path. Keep the normal cost threshold.
+                    if mode == "1" {
+                        gate.dynamic_uniform = false;
+                    }
+                }
                 self.split_material_arm(b, gate);
                 remaining -= 1;
             }
+        }
+        if profile {
+            let hash = crate::emit::by_hash::current_hash();
+            let [ops, selects, textures, buffers, waves, private, reads] = counts;
+            let gates = MAX_GATES_PER_SHADER - remaining;
+            eprintln!("Metal CS {hash:016x} ops={ops} selects={selects} textures={textures} buffers={buffers} waves={waves} gates={gates} private={private} reads={reads}");
         }
     }
 
@@ -469,6 +522,35 @@ impl Module {
 mod tests {
     use super::*;
     use crate::emit::bitcode::pred;
+
+    #[test]
+    fn metal_compute_branches_on_lane_predicate_without_voting() {
+        for inverted in [true, false] {
+            let mut s = crate::emit::shader::Shader::new(false);
+            let b = s.entry;
+            let out = s.m.global("out", s.t.f32, 3);
+            let tid = s.op(b, "flattenedThreadIdInGroup.i32", Attr::ReadNone, s.t.i32, 96, &[]);
+            let zero = s.m.i32(0);
+            let cond = s.m.cmp(b, pred::NE, tid, zero);
+            let x = s.m.load(b, out);
+            let mut v = x;
+            for _ in 0..20 {
+                v = s.op(b, "tertiary.f32", Attr::ReadNone, s.t.f32, 46, &[v, x, x]);
+            }
+            let y = if inverted { s.m.select(b, cond, x, v) } else { s.m.select(b, cond, v, x) };
+            s.m.store(b, out, y);
+            s.m.terminate(b, Term::Ret);
+            let arm = s.m.blocks.len();
+            let join = arm + 1;
+            s.m.guard_material_work_mode(false, true, true, "1");
+            let Some(Term::CondBr(pred, yes, no)) = s.m.blocks[b].term else { panic!() };
+            assert_eq!(pred, cond);
+            assert_eq!((yes, no), if inverted { (join, arm) } else { (arm, join) });
+            assert_eq!(s.m.blocks[arm].body.len(), 20);
+            assert!(matches!(s.m.op_of(y), Some(Op::Phi(args)) if args == &[(v, arm), (x, b)]));
+            assert_eq!(s.m.blocks[join].body.len(), 1);
+        }
+    }
 
     #[test]
     fn wave_fast_skip_emits_wave_any_true_and_preserves_mixed_lane_select() {
