@@ -14782,7 +14782,7 @@ impl<'a> Lower<'a> {
         let i32t = self.s.t.i32;
         let f32t = self.s.t.f32;
         if self.native_f16 && self.mode16 == Some(0) && v.omod == 0 && !v.clamp && v.sdwa.is_none()
-            && let Some(op) = native16::Alu::scalar(name)
+            && let Some(op) = native16::Alu::scalar(name, self.fast_fp())
         {
             return self.native_scalar(inst, op, guard);
         }
@@ -15103,7 +15103,7 @@ impl<'a> Lower<'a> {
             return Err("modifiers on a packed integer operation");
         }
         let native = if self.native_f16 && self.mode16 == Some(0) && !v.clamp {
-            native16::Alu::packed(op)
+            native16::Alu::packed(op, self.fast_fp())
         } else {
             None
         };

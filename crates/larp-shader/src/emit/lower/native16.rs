@@ -34,27 +34,34 @@ pub(super) enum Alu {
     Sub,
     ReverseSub,
     Mul,
+    Min,
+    Max,
     Fma,
     Fmac,
 }
 
 impl Alu {
-    pub(super) fn scalar(name: &str) -> Option<Self> {
+    pub(super) fn scalar(name: &str, fast_fp: bool) -> Option<Self> {
         Some(match name {
             "v_add_f16" => Self::Add,
             "v_sub_f16" => Self::Sub,
             "v_subrev_f16" => Self::ReverseSub,
             "v_mul_f16" => Self::Mul,
+            // Strict min/max orders signed zero explicitly in Lower::max_min.
+            "v_min_f16" if fast_fp => Self::Min,
+            "v_max_f16" if fast_fp => Self::Max,
             "v_fma_f16" => Self::Fma,
             "v_fmac_f16" => Self::Fmac,
             _ => return None,
         })
     }
 
-    pub(super) fn packed(op: &str) -> Option<Self> {
+    pub(super) fn packed(op: &str, fast_fp: bool) -> Option<Self> {
         Some(match op {
             "add_f16" => Self::Add,
             "mul_f16" => Self::Mul,
+            "min_f16" if fast_fp => Self::Min,
+            "max_f16" if fast_fp => Self::Max,
             "fma_f16" => Self::Fma,
             _ => return None,
         })
@@ -89,6 +96,11 @@ impl Lower<'_> {
             Alu::Sub => self.s.m.bin(c, Bin::Sub, a, b),
             Alu::ReverseSub => self.s.m.bin(c, Bin::Sub, b, a),
             Alu::Mul => self.s.m.bin(c, Bin::Mul, a, b),
+            Alu::Min | Alu::Max => {
+                let half = self.s.m.half();
+                let opcode = if matches!(op, Alu::Max) { 35 } else { 36 };
+                self.s.op(c, "binary.f16", Attr::ReadNone, half, opcode, &[a, b])
+            }
             Alu::Fma | Alu::Fmac => {
                 let half = self.s.m.half();
                 self.s.op(c, "tertiary.f16", Attr::ReadNone, half, 46, &[a, b, xs[2]])
@@ -192,6 +204,24 @@ mod tests {
             let fallback = emit(true, body);
             check_abi(&fallback, false);
             assert_eq!(fallback, emit(false, body));
+        }
+    }
+
+    #[test]
+    fn min_max_keep_strict_zero_ordering_and_use_native_fast_halves() {
+        assert!(super::Alu::scalar("v_min_f16", false).is_none());
+        assert!(super::Alu::packed("max_f16", false).is_none());
+        let rhs = 3 << 27 | 258 << 9 | 257;
+        for body in [vop3(0x139, 0, 257, 258, 0), vop3(0x13a, 0, 257, 258, 0),
+                     [0xcc11_4000, rhs], [0xcc12_4000, rhs]] {
+            let dxil = emit(true, &body);
+            let names = dxil_names(&dxil);
+            let fast = crate::emit::shader_opt() & crate::emit::FAST_FP != 0;
+            check_abi(&dxil, fast);
+            assert_eq!(names.iter().any(|s| s == "dx.op.binary.f16"), fast, "{names:?}");
+            if fast {
+                assert!(!names.iter().any(|s| s == "dx.op.legacyF16ToF32"));
+            }
         }
     }
 
