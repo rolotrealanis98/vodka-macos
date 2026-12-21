@@ -89,9 +89,6 @@ static const uint GROUPS = 1u << 20;
 // compare and swap per record, 64 threads racing for one word, cost a
 // round for each record, and in memory the CPU maps (where the
 // budget was) every atomic crosses the bus on a card of its own.
-#ifdef METAL_ONE_DISPATCH
-[numthreads(1, 1, 1)]
-#else
 groupshared uint costs[64];
 groupshared uint fits[64];
 groupshared uint group_all_fit;
@@ -99,11 +96,7 @@ groupshared uint largest_asked;
 groupshared uint all_asked;
 groupshared uint changed_count;
 [numthreads(64, 1, 1)]
-#endif
 void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
-#ifdef METAL_ONE_DISPATCH
-    uint eff_count = 1u;
-#else
     uint eff_count = records;
     // Bit 3: the check of one dispatch record executed as made (one group,
     // diagnostics): budget word 7 counts a record that asks more than
@@ -155,35 +148,28 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         }
         return;
     }
+    bool split = (has_count & 4u) != 0;
     if ((has_count & 1u) != 0) {
         eff_count = min(eff_count, count_buf[count_offset / 4u]);
     }
-#endif
-    bool split = (has_count & 4u) != 0;
     // Threads past the records take part in the group's charge (cost 0)
     // and store nothing.
     bool active = id.x < eff_count;
     uint stride_words = stride / 4u;
     uint src_at = (args_offset / 4u) + id.x * stride_words;
     uint dst_at = id.x * stride_words;
-#ifdef METAL_ONE_DISPATCH
-    uint rkind = 2u;
-#else
     uint rkind = kind;
-#endif
     uint cost = 0;
     uint asked = 0;
     uint2 draw_counts = uint2(0, 0);
     uint3 groups = uint3(0, 0, 0);
     uint3 orig = uint3(0, 0, 0);
-#ifndef METAL_ONE_DISPATCH
     if (gi == 0) {
         largest_asked = 0;
         all_asked = 0;
         changed_count = 0;
         group_all_fit = 0;
     }
-#endif
     if (active && rkind <= 1) {
         // Draws: vertex or index count, then instances.
         uint2 want = uint2(src_args[src_at], src_args[src_at + 1u]);
@@ -239,29 +225,6 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         cost = g.x * g.y * g.z * 128u;
         groups = g;
     }
-#ifdef METAL_ONE_DISPATCH
-    // One active record: reserve the same saturated charge without shared
-    // memory. On CAS failure re-evaluate fit against the winning charge.
-    bool over = false;
-    if (cost != 0u) {
-        uint before;
-        InterlockedOr(budget[0], 0u, before);
-        while (before < BUDGET) {
-            uint prev;
-            uint next = before + min(cost, BUDGET - before);
-            InterlockedCompareExchange(budget[0], before, next, prev);
-            if (prev == before) break;
-            before = prev;
-        }
-        over = cost > BUDGET - min(before, BUDGET);
-    }
-    uint ignored;
-    InterlockedAdd(budget[6], 1u, ignored);
-    uint3 result = over ? uint3(0, 0, 0) : groups;
-    if (any(result != orig)) {
-        InterlockedAdd(budget[5], 1u, ignored);
-    }
-#else
     costs[gi] = cost;
     GroupMemoryBarrierWithGroupSync();
     if (active && rkind > 2 && asked != 0) {
@@ -363,7 +326,6 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
     if (!active) {
         return;
     }
-#endif
     if (rkind <= 1) {
         if (over) {
             draw_counts = uint2(0, 0);
@@ -435,26 +397,6 @@ fn make() -> windows::core::Result<Clamp> {
 
 fn make_for(device: &ID3D12Device) -> windows::core::Result<Clamp> {
     make_from(device, &clamp_source(SPLIT))
-}
-
-fn single_dispatch() -> Option<&'static Clamp> {
-    static SINGLE: std::sync::OnceLock<Option<Clamp>> = std::sync::OnceLock::new();
-    SINGLE.get_or_init(|| {
-        if !larp_core::host::on_macos() || std::env::var("LARP_MACOS_ONE_CLAMP").as_deref() != Ok("1") {
-            return None;
-        }
-        let source = format!("#define METAL_ONE_DISPATCH 1\n{}", clamp_source(SPLIT));
-        match make_from(&host()?.device, &source) {
-            Ok(c) => {
-                tracing::info!("Metal single-record dispatch clamp active");
-                Some(c)
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "Metal single-record clamp unavailable; using grouped clamp");
-                None
-            }
-        }
-    }).as_ref()
 }
 
 /// The clamp compiled from `source`.
@@ -960,12 +902,6 @@ fn clamp_into_at(
 ) -> bool {
     // The clamp reads GPU-written arguments and counts before note_gpu_work below.
     list.flush_pending_barriers();
-    let c = if spec == (2, PART_BYTES as u32, 1) && count.is_none() && how & !(IN_PARTS | FINAL_GATHER) == 0 {
-        crate::cardzones::own(list, "layer: single dispatch clamp");
-        single_dispatch().unwrap_or(c)
-    } else {
-        c
-    };
     let recorded = record_clamp_at(c, &list.list, (dst, at), budget, src, count, spec, how);
     if recorded {
         list.note_gpu_work();
