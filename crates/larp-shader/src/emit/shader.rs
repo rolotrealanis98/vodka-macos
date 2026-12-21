@@ -1051,12 +1051,6 @@ impl Shader {
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
             self.m.optimise(passes);
-            if self.threads.is_some() && !self.pixel && self.mesh.is_none() && self.geometry.is_none()
-                && super::host_metal() && passes & super::bitcode::opt::LOADS != 0
-                && passes & super::bitcode::opt::DEAD != 0
-            {
-                self.m.metal_buffer_reuse();
-            }
             if self.pixel
                 && self.flags & flags::BARYCENTRICS != 0
                 && super::host_metal()
