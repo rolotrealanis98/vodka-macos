@@ -9032,30 +9032,7 @@ impl Host {
             }
         }
         let ahead = coalesce.is_none();
-        // Snapshot before find() can publish a texture via Hosted::texture.
-        // No earlier flight can reference an unpublished destination. A
-        // ready Shows-only entry stays at rest (no transition or GPU access).
-        // Copies from existing textures and replacements retain the wait.
-        static FRESH: OnceLock<bool> = OnceLock::new();
-        let fresh = *FRESH.get_or_init(|| larp_core::host::on_macos()
-            && std::env::var("LARP_MACOS_FRESH_MIPS").as_deref() == Ok("1"))
-            && ops.iter().all(|op| match op {
-                Op::Upload { into, .. } | Op::GpuUpload { into, .. } => into.made().is_none() && !into.ready(),
-                Op::Shows { hosted, .. } => hosted.ready() || hosted.made().is_none(),
-                Op::Copy { .. } => false,
-            });
-        if fresh {
-            // Private upload/scratch buffers have their normal retirement
-            // holds. Later compute consumers must still wait for the upload.
-            self.sends_made.store(true, Ordering::Relaxed);
-            if self.has_flights(crate::queues::COMPUTE, 0) {
-                static NOTE: std::sync::Once = std::sync::Once::new();
-                NOTE.call_once(|| tracing::info!("Metal fresh mip upload overlapped compute"));
-                crate::cardzones::fresh_mips();
-            }
-        } else {
-            self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
-        }
+        self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
         let Some((lease, list)) = self.small_list() else {
             fail(format_args!("no host list for the mip handles' copies"));
         };
@@ -10772,7 +10749,7 @@ impl Host {
         }
         waited[queue] = value;
         crate::queues::waited(queue, why);
-        crate::cardzones::cross_wait(queue, why);
+        crate::cardzones::behind(queue, crate::cardzones::WAIT_OTHER);
         // For the card's clock: the queue stands at this wait once what
         // was sent to it so far has run, until the other reaches `value`.
         if let Some(clock) = self.card_clock() {
