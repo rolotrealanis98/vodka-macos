@@ -311,13 +311,15 @@ def motion_summary(lines):
     rows = []
     done = False
     saved = reused = dxr = 0
+    cache = ("kept_bytes", "kept_hits", "shown_hits", "misses", "retained", "evicted", "within_60")
     for line in checked_lines(lines):
         if "motion: complete" in line:
             done = True
         if "motion: segment" in line:
             row = dict(re.findall(r'\b(\w+)="?([\w-]+)', line))
             rows.append((row.pop("phase"), {k: int(row[k]) for k in
-                         ("frames", "total_us", "draws", "p95_us", "p99_us", "over_100ms")}))
+                         ("frames", "total_us", "draws", "p95_us", "p99_us", "over_100ms")
+                         + (cache if "kept_bytes" in row else ())}))
         if rows and not done and "macOS frame rates" in line:
             fields = dict(re.findall(r"\b(\w+)=(\d+)", line))
             if int(fields["generated"]):
@@ -336,6 +338,12 @@ def motion_summary(lines):
     seconds = sum(r["total_us"] for _, r in rows) / 1e6
     frames = sum(r["frames"] for _, r in rows)
     slow = sum(r["over_100ms"] for _, r in rows)
+    if all("kept_bytes" in r for _, r in rows):
+        peak = max(r["kept_bytes"] for _, r in rows) / (1 << 20)
+        hits, shown, misses, kept, drops, timely = [sum(r[k] for _, r in rows) for k in cache[1:]]
+        result.append(f"At or below 16.667 ms: {timely:,}/{frames:,} ({timely/frames:.1%})")
+        result.append(f"Kept textures: phase-end peak {peak:.1f} MiB, {hits:,} reused, "
+                      f"{kept:,} retained, {drops:,} evicted; {shown:,} already shown, {misses:,} misses")
     result.append(f"{seconds:.2f}s: {frames/seconds:.2f} render FPS, {slow} over 100 ms")
     result.append(f"Periodic samples: DXR builds {dxr:,}, upload bytes saved {saved:,}, entries reused {reused:,}")
     return result

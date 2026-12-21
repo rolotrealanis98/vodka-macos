@@ -24,6 +24,12 @@ class Samples(unittest.TestCase):
                 rates.motion_summary(segments + tail)
         report = rates.motion_summary(segments + [sample.replace("generated=29", "generated=0"), end])
         self.assertIn("30.00 render FPS", report[-2])
+        stats = " kept_bytes=1048576 kept_hits=2 shown_hits=3 misses=4 retained=5 evicted=6 within_60=15"
+        measured = [s + stats for s in segments]
+        measured[0] = measured[0].replace("kept_bytes=1048576", "kept_bytes=8388608")
+        report = rates.motion_summary(measured + [sample.replace("generated=29", "generated=0"), end])
+        self.assertIn("195/390 (50.0%)", report[-4])
+        self.assertIn("peak 1.0 MiB, 26 reused, 65 retained, 78 evicted", report[-3])
 
     def test_dxr_anchor_excludes_loading_but_keeps_later_idle_intervals(self):
         idle = self.row.replace("recorded=123", "recorded=0")

@@ -3898,9 +3898,26 @@ const LANDING_US: usize = 54;
 const COUNTS: usize = 55;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
+// Independent of the periodic diagnostics drain, including in optimized builds.
+static ROUTE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+pub(crate) fn motion_counts() -> [u64; 5] {
+    ROUTE.each_ref().map(|v| v.swap(0, Relaxed))
+}
 
 #[inline]
 fn add(i: usize, n: u64) {
+    let slot = match i {
+        FROM_KEPT => Some(0),
+        FROM_SHOWN => Some(1),
+        NOT_FOUND => Some(2),
+        KEPT_ENTERED => Some(3),
+        DROPPED => Some(4),
+        _ => None,
+    };
+    if let Some(slot) = slot && crate::motion::enabled() {
+        ROUTE[slot].fetch_add(n, Relaxed);
+    }
     #[cfg(feature = "diagnostics")]
     FRAME[i].fetch_add(n, Relaxed);
     #[cfg(not(feature = "diagnostics"))]
