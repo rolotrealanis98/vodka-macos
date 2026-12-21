@@ -10749,7 +10749,7 @@ impl Host {
         }
         waited[queue] = value;
         crate::queues::waited(queue, why);
-        crate::cardzones::behind(queue, crate::cardzones::WAIT_OTHER);
+        crate::cardzones::cross_wait(queue, why);
         // For the card's clock: the queue stands at this wait once what
         // was sent to it so far has run, until the other reaches `value`.
         if let Some(clock) = self.card_clock() {
@@ -11930,6 +11930,12 @@ impl Host {
         };
         if late {
             crate::submitzones::to(crate::submitzones::Place::Execute);
+            // Only shorten the sends_at dependency. The title's group
+            // marks and the full flight fence still cover all their lists.
+            static EARLY: OnceLock<bool> = OnceLock::new();
+            let early = defer_sends_signal && !lists.is_empty() && ends.first() != Some(&0)
+                && *EARLY.get_or_init(|| larp_core::host::on_macos() && crate::queues::async_compute()
+                    && std::env::var("LARP_MACOS_UPLOAD_FENCE").as_deref() == Ok("1"));
             let signalled = crate::submitzones::host(|| {
                 // The compute queue's lists and the relay's fetch go to the
                 // queues one at a time ([`Host::behind_fetch`]).
@@ -11940,7 +11946,20 @@ impl Host {
                 });
                 // Prepend coalesced `GRAPHICS` helper lists into this batch and
                 // shift group end indices accordingly.
-                if let Some(ref mut prelude) = prelude_sends {
+                if early {
+                    let prefix = prelude_sends.as_ref().expect("deferred graphics sends");
+                    // All graphics dependencies have been installed, including
+                    // those for the title lists. Keep the copy wait ahead of
+                    // both batches and resource retirement at the final fence.
+                    self.behind_copies(queue);
+                    crate::cardzones::layers_flush_prepended(self, queue);
+                    // SAFETY: same closed prefix as prepend_into, on its queue.
+                    unsafe { crate::residency::execute(&self.queues[queue], &prefix.lists) };
+                    let value = self.signal(&mut submitted, queue)?;
+                    self.sends_at.store(value, Ordering::Release);
+                    static NOTE: std::sync::Once = std::sync::Once::new();
+                    NOTE.call_once(|| tracing::info!("Metal graphics upload fence separated"));
+                } else if let Some(ref mut prelude) = prelude_sends {
                     prelude.prepend_into(&mut lists, &mut ends);
                 }
                 // A group that would end with the submission's last list
@@ -11973,7 +11992,7 @@ impl Host {
             if let Some(ref mut prelude) = prelude_sends {
                 prelude.finish(self);
             }
-            if defer_sends_signal {
+            if defer_sends_signal && !early {
                 let mark = marks.first().copied().unwrap_or(fence);
                 self.sends_at.store(mark, Ordering::Release);
             }

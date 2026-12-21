@@ -456,6 +456,12 @@ pub(crate) fn layer_close(list: &ID3D12GraphicsCommandList) {
 pub(crate) const WAIT_COPY: u8 = 1;
 /// For the other host queue's fence.
 pub(crate) const WAIT_OTHER: u8 = 2;
+// Upper five bits give the reasons for a graphics/compute dependency.
+// Keep combinations separate: attributing a whole gap to each overcounts.
+pub(crate) fn cross_wait(queue: usize, why: usize) {
+    debug_assert!(why < 5);
+    behind(queue, WAIT_OTHER | (8u8 << why));
+}
 /// The compute queue's, for the relay's fetch of card copies.
 pub(crate) const WAIT_FETCH: u8 = 4;
 
@@ -782,6 +788,7 @@ struct Gaps {
     /// waits put on the queue ahead of the submission (`WAIT_` bits).
     sent: Sum,
     sent_behind: [Sum; 8],
+    cross: [Sum; 7],
     /// Of `sent_behind`, the stretches before a submission sent less than
     /// [`SENT_LATE_MS`] before the list ahead of it ended, or after: what
     /// the queue was told to wait for may still have been running.
@@ -838,6 +845,17 @@ fn between(queue: usize, late: u64) -> Gaps {
                 gaps.sent.add(s.start - cut);
                 let behind = usize::from(s.sent.behind & 7);
                 gaps.sent_behind[behind].add(s.start - cut);
+                if behind & usize::from(WAIT_OTHER) != 0 {
+                    let reasons = s.sent.behind >> 3;
+                    let index = if behind != usize::from(WAIT_OTHER) {
+                        6
+                    } else if reasons.is_power_of_two() {
+                        reasons.trailing_zeros() as usize
+                    } else {
+                        5
+                    };
+                    gaps.cross[index].add(s.start - cut);
+                }
                 let lead = spans.reach.saturating_sub(s.sent.clock);
                 gaps.sent_lead[behind].add(lead);
                 if lead < late {
@@ -892,6 +910,16 @@ pub(crate) fn report() {
             continue;
         };
         let ms = |ticks: u64| ticks as f64 * 1e3 / hz as f64;
+        for (reason, s) in ["title", "shared", "send", "untracked", "setup", "multiple", "mixed_queue"]
+            .into_iter().zip(gaps.cross)
+        {
+            tracing::info!(
+                queue, reason, frames,
+                gap_ms = format_args!("{:.5}", ms(s.ticks) / frames),
+                gaps = format_args!("{:.4}", s.stretches as f64 / frames),
+                "cross queue dependency profile"
+            );
+        }
         queues[queue] = (sums.values().map(|s| ms(s.ticks)).sum::<f64>() / frames, sums.len());
         let tag = ["", " (compute queue)"][queue];
         // Sum before the top-40 cutoff: dense views spread mesh draws over
