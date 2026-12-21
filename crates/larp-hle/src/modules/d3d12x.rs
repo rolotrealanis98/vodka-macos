@@ -20,6 +20,12 @@ extern "system" fn create_device(
     larp_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
     larp_gpu::on_failure(host_gpu_failed);
     larp_gpu::on_window_gone(super::lifecycle::window_gone);
+    if larp_gpu::motion::enabled() {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(420));
+            super::lifecycle::end_title("motion benchmark timeout", Box::new(|| {}));
+        });
+    }
     device::create(adapter, parameters, iid, out)
 }
 

@@ -15732,6 +15732,7 @@ fn hitch_copy_samples_straddle_the_second_counter_reset() {
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
+    motion: Option<crate::motion::Run>,
     since: std::time::Instant,
     frames: u32,
     /// Overlapping CPU times, accumulated over the same frames as macOS FPS.
@@ -15756,6 +15757,7 @@ impl Meter {
     fn new() -> Self {
         let now = std::time::Instant::now();
         Meter {
+            motion: crate::motion::enabled().then(crate::motion::Run::default),
             since: now,
             frames: 0,
             phase_us: [0; HITCH_COUNT],
@@ -15831,6 +15833,11 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            if let Some(route) = &mut self.motion && route.frame(now, dt_us, frame_draws)
+                && let Some(end) = ON_WINDOW_GONE.get()
+            {
+                end();
+            }
             if larp_core::host::on_macos() {
                 crate::pipeline::observe_frame(dt_us, h_us[HITCH_PSO_WAIT] != 0);
             }
@@ -16737,7 +16744,9 @@ impl Host {
             // windowed was requested via settings or LARP_DISPLAY_MODE.
             let asked = DISPLAY_ASKED.load(Ordering::Acquire);
             let env_mode = std::env::var("LARP_DISPLAY_MODE").ok();
-            if startup_borderless(asked, env_mode.as_deref()) {
+            if crate::motion::enabled() {
+                tracing::info!("motion: hidden swap chain");
+            } else if startup_borderless(asked, env_mode.as_deref()) {
                 let _ = PostMessageW(
                     Some(hwnd),
                     WM_APP_BORDERLESS,
@@ -17878,6 +17887,9 @@ pub fn display_mode_status() -> String {
 /// a window of any size, so neither the copy into them nor frame
 /// generation (made for the picture's size) is told anything.
 pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> bool {
+    if crate::motion::enabled() {
+        return message == WM_APP_BORDERLESS;
+    }
     let shown = SHOWN_IN.load(Ordering::Acquire);
     if message == WM_APP_BORDERLESS && hwnd as usize == shown {
         if wparam == mac_window::CHECK_SIZE && larp_core::host::on_macos() {
@@ -18437,7 +18449,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("larp"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            if crate::motion::enabled() { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPEDWINDOW | WS_VISIBLE },
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             rect.right - rect.left,

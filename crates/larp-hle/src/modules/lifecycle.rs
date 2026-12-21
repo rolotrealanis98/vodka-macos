@@ -131,6 +131,7 @@ pub extern "system" fn CreateWindowExW(
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
+        let style = if larp_gpu::motion::enabled() { style & !wm::WS_VISIBLE } else { style };
         wm::CreateWindowExW(
             ex_style, class, name, style, x, y, width, height, parent, menu, instance, param,
         )
@@ -157,6 +158,7 @@ pub extern "system" fn CreateWindowExA(
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
+        let style = if larp_gpu::motion::enabled() { style & !wm::WS_VISIBLE } else { style };
         wm::CreateWindowExA(
             ex_style, class, name, style, x, y, width, height, parent, menu, instance, param,
         )

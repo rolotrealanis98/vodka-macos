@@ -163,7 +163,7 @@ pub(crate) fn entries_cached(described: Described, out: &mut Vec<u32>, cache: &m
     };
     // Compare the bytes, never just the pointer. Larger runs already have
     // the ARM64EC batch path. Keep the replay recorder on every decode.
-    if !cfg!(feature = "replay") && (4..64).contains(&words.len()) && crate::perf_flags::macos_streaming() {
+    if !cfg!(feature = "replay") && (4..64).contains(&words.len()) && crate::motion::reuse() {
         return Some(cache.append(header, words, out));
     }
     #[cfg(feature = "replay")]

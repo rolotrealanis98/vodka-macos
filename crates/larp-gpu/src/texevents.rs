@@ -3937,7 +3937,7 @@ fn feed_made(
         }
         for (resource, kind, host, layout, f, _) in jobs {
             let tiled = &tiled[..layout.size as usize];
-            let mut baseline = crate::perf_flags::macos_streaming().then(|| lock(&host.uploaded_bands));
+            let mut baseline = crate::motion::reuse().then(|| lock(&host.uploaded_bands));
             // Avoid hashing one-time initial fills and every video frame.
             let snapshot = if baseline.is_some() && kind != 0 && from == 0 && host.flags() & 7 == 0
                 && !counts.host_wrote && fill == Fill::Unmap && host.shape()[2] == 1

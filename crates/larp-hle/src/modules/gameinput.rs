@@ -1751,6 +1751,17 @@ impl Hub {
         } else {
             Default::default()
         };
+        if larp_gpu::motion::enabled() {
+            let (left_y, right_x, right_y) = larp_gpu::motion::sticks();
+            let mut pad = PadState { left_y, right_x, right_y, ..PadState::default() };
+            if quick_start::confirm(false) {
+                pad.buttons |= A;
+            }
+            let events = self.state().poll(&self.devices, pad, Vec::new());
+            stats::polled();
+            self.deliver(events);
+            return;
+        }
         let manual = host_pad.pressed() || !keys.is_empty();
         let (mut pad, keys) = menu_input(host_pad, perf_key(keys), back);
         if quick_start::confirm(manual || mnk::MENU_OPEN.load(Ordering::Relaxed)) {

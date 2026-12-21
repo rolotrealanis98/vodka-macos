@@ -1,0 +1,95 @@
+//! Offline, process-local controller route. Start after sustained world draws.
+use std::sync::{OnceLock, atomic::{AtomicUsize, Ordering}};
+use std::time::Instant;
+
+static STEP: AtomicUsize = AtomicUsize::new(0);
+
+fn mode() -> &'static str {
+    static MODE: OnceLock<String> = OnceLock::new();
+    MODE.get_or_init(|| std::env::var("LARP_MACOS_MOTION").unwrap_or_default())
+}
+
+pub fn enabled() -> bool {
+    matches!(mode(), "control" | "candidate") && larp_core::host::on_crossarch()
+}
+
+pub(crate) fn reuse() -> bool {
+    crate::perf_flags::macos_streaming() && mode() != "control"
+}
+
+// End time in ms after world entry, phase, forward, yaw, pitch.
+const ROUTE: &[(u64, &str, f32, f32, f32)] = &[
+    (15000, "warm", 0., 0., 0.),
+    (21000, "still", 0., 0., 0.),
+    (27000, "pan-left", 0., -1., 0.),
+    (28000, "pause", 0., 0., 0.),
+    (29500, "up", 0., 0., 1.),
+    (30000, "pause", 0., 0., 0.),
+    (32500, "down", 0., 0., -1.),
+    (33000, "pause", 0., 0., 0.),
+    (39000, "pan-right", 0., 1., 0.),
+    (40000, "pause", 0., 0., 0.),
+    (52000, "walk-in", 1., 0., 0.),
+    (54000, "turn", 0., 1., 0.),
+    (64000, "walk-through", 1., 0., 0.),
+    (70000, "settle", 0., 0., 0.),
+];
+
+pub fn sticks() -> (f32, f32, f32) {
+    let (_, _, forward, yaw, pitch) = ROUTE[STEP.load(Ordering::Relaxed)];
+    (forward, yaw, pitch)
+}
+
+#[derive(Default)]
+pub(crate) struct Run {
+    world: Option<Instant>,
+    consecutive: u32,
+    times: Vec<u32>,
+    draws: u64,
+    finished: bool,
+}
+
+impl Run {
+    pub(crate) fn frame(&mut self, now: Instant, us: u32, draws: u64) -> bool {
+        if self.finished {
+            return false;
+        }
+        let Some(start) = self.world else {
+            self.consecutive = if draws >= 2500 { self.consecutive + 1 } else { 0 };
+            if self.consecutive >= 30 {
+                self.world = Some(now);
+                tracing::info!("motion: world detected");
+            }
+            return false;
+        };
+        self.times.push(us);
+        self.draws += draws;
+        let i = STEP.load(Ordering::Relaxed);
+        let (end, phase, ..) = ROUTE[i];
+        let elapsed = now.duration_since(start).as_millis() as u64;
+        if elapsed < end {
+            return false;
+        }
+        self.times.sort_unstable();
+        let n = self.times.len();
+        let total_us: u64 = self.times.iter().copied().map(u64::from).sum();
+        let percentile = |p: usize| self.times[(n * p).div_ceil(100) - 1];
+        tracing::info!(phase, elapsed, frames = n, total_us, draws = self.draws,
+            p50_us = percentile(50), p95_us = percentile(95), p99_us = percentile(99),
+            over_100ms = self.times.iter().filter(|&&v| v > 100000).count(), "motion: segment");
+        self.times.clear();
+        self.draws = 0;
+        if i + 1 == ROUTE.len() || elapsed >= ROUTE[i + 1].0 {
+            self.finished = true;
+            STEP.store(0, Ordering::Relaxed);
+            if i + 1 == ROUTE.len() {
+                tracing::info!("motion: complete");
+            } else {
+                tracing::warn!("motion: missed phase, invalid run");
+            }
+            return true;
+        }
+        STEP.store(i + 1, Ordering::Relaxed);
+        false
+    }
+}
