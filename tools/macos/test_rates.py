@@ -12,6 +12,19 @@ class Samples(unittest.TestCase):
     fault = "[ERROR] ExecuteCL MTL4 completion error: Error Domain=MTL4CommandQueueErrorDomain"
     banner = "2026-01-01T00:00:00Z INFO vodka: host: Wine 11.0"
 
+    def test_motion_rejects_incomplete_generated_or_faulted_routes(self):
+        phases = "warm still pan-left pause up pause down pause pan-right pause walk-in turn walk-through settle"
+        segments = [f'motion: segment phase="{name}" frames=30 total_us=1000000 draws=90000 '
+                    'p95_us=36000 p99_us=40000 over_100ms=0' for name in phases.split()]
+        segments[0] = segments[0].replace("frames=30", "frames=1")
+        sample = self.row + " texture_upload_bytes_saved=100 descriptor_entries_reused=10"
+        end = "motion: complete"
+        for tail in ([sample], [sample, end], [sample.replace("generated=29", "generated=0"), end, self.fault]):
+            with self.assertRaises(ValueError):
+                rates.motion_summary(segments + tail)
+        report = rates.motion_summary(segments + [sample.replace("generated=29", "generated=0"), end])
+        self.assertIn("30.00 render FPS", report[-2])
+
     def test_dxr_anchor_excludes_loading_but_keeps_later_idle_intervals(self):
         idle = self.row.replace("recorded=123", "recorded=0")
         lines = [idle, self.row.replace("01Z", "02Z"), idle.replace("01Z", "03Z"),

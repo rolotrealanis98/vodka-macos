@@ -1,6 +1,6 @@
 #!/bin/sh
 # Sourced from the tools/macos entry points.
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+ROOT="$(CDPATH= cd "$(dirname "$0")/../.." && pwd -P)"
 export TARGET=x86_64-pc-windows-gnullvm
 export PATH="$HOME/.cargo/bin:$PATH"
 export LARP_MACOS_HOME="${LARP_MACOS_HOME:-$HOME/.cache/vodka-macos}"

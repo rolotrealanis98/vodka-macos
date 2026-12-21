@@ -305,6 +305,42 @@ def audio_summary(lines, start, end):
         yield f"Audio output initialized at {output.isoformat()}{detail}"
 
 
+def motion_summary(lines):
+    """Use present intervals for phase totals; counters span whole periodic samples."""
+    phases = "warm still pan-left pause up pause down pause pan-right pause walk-in turn walk-through settle"
+    rows = []
+    done = False
+    saved = reused = dxr = 0
+    for line in checked_lines(lines):
+        if "motion: complete" in line:
+            done = True
+        if "motion: segment" in line:
+            row = dict(re.findall(r'\b(\w+)="?([\w-]+)', line))
+            rows.append((row.pop("phase"), {k: int(row[k]) for k in
+                         ("frames", "total_us", "draws", "p95_us", "p99_us", "over_100ms")}))
+        if rows and not done and "macOS frame rates" in line:
+            fields = dict(re.findall(r"\b(\w+)=(\d+)", line))
+            if int(fields["generated"]):
+                raise ValueError("Generated frames in motion benchmark")
+            saved += int(fields["texture_upload_bytes_saved"])
+            reused += int(fields["descriptor_entries_reused"])
+            dxr += int(fields["dxr_builds_recorded"])
+    if not done or [name for name, _ in rows] != phases.split() or not dxr:
+        raise ValueError("Missing complete motion route or DXR workload")
+    rows = rows[1:]
+    result = ["phase         FPS   P95 ms  P99 ms   draws/frame  >100ms"]
+    for name, r in rows:
+        n = r["frames"]
+        result.append(f'{name:13} {n * 1e6 / r["total_us"]:5.2f}  {r["p95_us"]/1000:6.2f}  '
+                      f'{r["p99_us"]/1000:6.2f}   {r["draws"]/n:10.0f}  {r["over_100ms"]:6}')
+    seconds = sum(r["total_us"] for _, r in rows) / 1e6
+    frames = sum(r["frames"] for _, r in rows)
+    slow = sum(r["over_100ms"] for _, r in rows)
+    result.append(f"{seconds:.2f}s: {frames/seconds:.2f} render FPS, {slow} over 100 ms")
+    result.append(f"Periodic samples: DXR builds {dxr:,}, upload bytes saved {saved:,}, entries reused {reused:,}")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
@@ -313,6 +349,7 @@ def main():
     mode.add_argument("--after-dxr", type=float, metavar="SECONDS",
                       help="start this many seconds after the first interval with DXR builds")
     mode.add_argument("--startup", action="store_true", help="show startup milestones since the Wine host banner")
+    mode.add_argument("--motion", action="store_true", help="report a completed hidden route without warm-up")
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--target-fps", type=float, help="measure time below a game FPS target and its 2x present rate")
     parser.add_argument("--audio", action="store_true", help="compare audio reports and long frames in the selected interval")
@@ -320,6 +357,13 @@ def main():
     parser.add_argument("--draw-range", nargs=2, type=int, metavar=("MIN", "MAX"),
                         help="also report coverage and rates for intervals in this inclusive draws/frame range")
     args = parser.parse_args()
+    if args.motion:
+        with args.log.open(errors="replace") as log:
+            try:
+                print("\n".join(motion_summary(log)))
+            except (ValueError, KeyError, ZeroDivisionError) as error:
+                parser.error(f"Invalid motion log: {error}")
+        return
     if args.draw_range and (args.startup or not 0 <= args.draw_range[0] <= args.draw_range[1]):
         parser.error("--draw-range needs --start and 0 <= MIN <= MAX")
     if args.queues and args.startup:

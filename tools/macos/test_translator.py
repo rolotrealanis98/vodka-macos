@@ -179,6 +179,22 @@ class Comparison(unittest.TestCase):
             self.assertNotIn("LARP_MACOS_OVERLAP_PREWARM", env)
             self.assertEqual(env["VODKA_SWITCH_PAD"], "0")
 
+            motion = ["crossarch", "--wine", "arm", "--run", "route", "--real-frames", "--streaming", "--motion"]
+            with self.assertRaisesRegex(ValueError, "hidden motion"):
+                t.main(motion + ["control"])
+            binary.write_bytes(b"VODKA_COMPARE_TRANSLATOR LARP_MACOS_MOTION")
+            t.main(motion + ["control"])
+            first = run.call_args.kwargs["env"]
+            self.assertEqual(first["LARP_MACOS_MOTION"], "control")
+            (Path(first["LARP_MACOS_HOME"])/"data/save").write_bytes(b"autosaved")
+            t.main(motion + ["candidate"])
+            second = run.call_args.kwargs["env"]
+            self.assertEqual(second["LARP_MACOS_MOTION"], "candidate")
+            self.assertEqual(first["LARP_CACHE_DIR"], second["LARP_CACHE_DIR"])
+            self.assertEqual((Path(second["LARP_MACOS_HOME"])/"data/save").read_bytes(), b"save")
+            self.assertEqual((self.root/"data/save").read_bytes(), b"save")
+            binary.write_bytes(b"VODKA_COMPARE_TRANSLATOR")
+
             dll = self.root/"vodka_arm64ec.dll"
             dll.write_bytes(b"native")
             with patch.object(t, "KERNELS", dll):

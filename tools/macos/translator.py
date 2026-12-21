@@ -252,13 +252,20 @@ def main(argv=None):
                       help="play with your regular save, sound and controller in a private Wine prefix")
     parser.add_argument("--arm64ec", action="store_true",
                         help="use native batch operations in an isolated CrossArch profile")
+    parser.add_argument("--motion", choices=("control", "candidate"),
+                        help="hidden CrossArch route on a copied --run save; control disables band and layout reuse")
     args = parser.parse_args(argv)
+    if args.motion and (args.translator != CROSS or not args.run or not args.real_frames
+                        or args.fullscreen or args.arm64ec or not args.streaming or args.hud == "metal"):
+        parser.error("--motion needs windowed crossarch --run, --streaming and --real-frames")
     if args.arm64ec:
         if args.translator != CROSS or not (args.play or args.run or args.prepare_only):
             parser.error("--arm64ec requires crossarch with --play, --run or --prepare-only")
         if not KERNELS.is_file():
             raise ValueError("Build the ARM64EC DLL with tools/macos/arm64ec/build.sh first.")
     variant = "crossarch-ec" if args.arm64ec else args.translator
+    if args.motion:
+        variant += "-" + args.motion
     if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
         parser.error("--no-play-log requires play or check without diagnostics")
     if args.temporal_test and not ((args.play or args.check) and args.real_frames and
@@ -371,7 +378,7 @@ def main(argv=None):
         overrides.update(VODKA_FSR4=args.fsr4, VODKA_FSR4_SRC=str(args.fsr4_src.expanduser().resolve()))
     if args.real_frames:
         overrides.update(LARP_FRAME_GENERATION="off", LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
-    if args.run and args.prewarm:
+    if args.run and args.prewarm and not args.motion:
         overrides.update(LARP_LAZY_PIPELINES="1", LARP_MACOS_OVERLAP_PREWARM="extended")
     if args.output != "720p":
         scale = (RENDER_SCALES[args.output][args.render_mode] if args.render_mode
@@ -416,6 +423,8 @@ def main(argv=None):
             raise ValueError("Run ./start-macos.sh --setup first to build the shared macdev binary.")
         # Older builds trust VirtualApple alone and can mislabel CrossArch.
         with BINARY.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+            if args.motion and binary.find(b"LARP_MACOS_MOTION") < 0:
+                raise ValueError("Rebuild with hidden motion support before benchmarking.")
             if binary.find(b"VODKA_COMPARE_TRANSLATOR") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for in-process translator checks.")
             if args.arm64ec and binary.find(b"VODKA_ARM64EC") < 0:
@@ -436,7 +445,7 @@ def main(argv=None):
             pair = base/args.run
             cache = Path("cache")/f"d3dmetal-{version}"/"pipelines"
             home = pair_home(pair, variant, manifest, HOME/"data",
-                             HOME/cache if args.prewarm else None)
+                             HOME/cache if args.prewarm and not args.motion else None)
     else:
         home = base/".probes"/args.translator
 
@@ -444,6 +453,12 @@ def main(argv=None):
     # setup.runtime stages private links without editing the selected application.
     env = settings(home, args.translator, setup.runtime(wine, lib, home=home), lib)
     env.update(overrides)
+    if args.motion:
+        bench = HOME/"motion16"
+        (bench/cache).mkdir(parents=True, exist_ok=True)
+        env.update(LARP_MACOS_MOTION=args.motion, WINEPREFIX=str(bench/"prefix"),
+                   LARP_TEST_WINEPREFIX=str(bench/"prefix"),
+                   LARP_CACHE_DIR="Z:" + str((bench/cache).parent).replace("/", "\\"))
     if arm and args.play:
         # Keep borderless windows under macOS Spaces. Explicitly clear the
         # immersive capture setting persisted by earlier single-display launches.
@@ -527,7 +542,11 @@ def main(argv=None):
             # after shader preparation and learning from the last recorded drive.
             env.update(LARP_LOG="off", LARP_HITCH_MS="0", FSR4_HOOK_LOG=os.devnull)
     else:
-        if args.prewarm and not (home/"prepared.ok").is_file():
+        if args.motion and args.prewarm:
+            with (home/"prepare.log").open("xb") as stream:
+                subprocess.run(["sh", "tools/macos/vodka.sh", "prewarm", str(game.parent)],
+                               env=env, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        elif args.prewarm and not (home/"prepared.ok").is_file():
             # No driver cache from a previous probe or failed attempt may
             # advantage one side. Refuse to overwrite an existing cache.
             if (home/cache).exists():
