@@ -101,7 +101,7 @@ pub fn set_vehicle(on: bool) {
 }
 
 #[inline]
-fn look_locked() -> bool {
+pub(crate) fn look_locked() -> bool {
     BLOCK_LOCKED.load(Ordering::Acquire) || MENU_LOCKED.load(Ordering::Acquire)
 }
 

@@ -23,9 +23,9 @@ const ROUTE: &[(u64, &str, f32, f32, f32)] = &[
     (21000, "still", 0., 0., 0.),
     (27000, "pan-left", 0., -1., 0.),
     (28000, "pause", 0., 0., 0.),
-    (29500, "up", 0., 0., 1.),
+    (29500, "up", 0., 0., 0.4),
     (30000, "pause", 0., 0., 0.),
-    (32500, "down", 0., 0., -1.),
+    (31500, "down", 0., 0., -0.4),
     (33000, "pause", 0., 0., 0.),
     (39000, "pan-right", 0., 1., 0.),
     (40000, "pause", 0., 0., 0.),
@@ -56,8 +56,11 @@ impl Run {
         }
         let Some(start) = self.world else {
             self.consecutive = if draws >= 2500 { self.consecutive + 1 } else { 0 };
-            if self.consecutive >= 30 {
+            // Loading can already draw the whole scene for several seconds.
+            // Anchor the warm-up to free camera control, not the loading fade.
+            if self.consecutive >= 30 && !crate::framewarp::look_locked() {
                 self.world = Some(now);
+                crate::texevents::report_motion();
                 tracing::info!("motion: world detected");
             }
             return false;
@@ -71,6 +74,7 @@ impl Run {
             return false;
         }
         self.times.sort_unstable();
+        crate::texevents::report_motion();
         let n = self.times.len();
         let total_us: u64 = self.times.iter().copied().map(u64::from).sum();
         let percentile = |p: usize| self.times[(n * p).div_ceil(100) - 1];

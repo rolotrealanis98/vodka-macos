@@ -320,7 +320,7 @@ save and share the benchmark-only `motion16` prefix and shader cache. Run
 serially, warm the route under a different name first, and reverse the order
 on repeats. Run `--prewarm` on both sides for full shader preparation.
 
-After 30 consecutive frames with at least 2,500 draws, the hidden route
+After 30 consecutive frames with at least 2,500 draws and camera control unlocked, the hidden route
 allows 15 seconds to settle, then spends 55 seconds standing, panning,
 tilting and walking. It sends virtual stick input, not a fixed camera path:
 compare draw counts and verify the save reaches free control. Report each

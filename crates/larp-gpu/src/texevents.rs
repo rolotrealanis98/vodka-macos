@@ -3946,6 +3946,21 @@ fn feed_made(
             } else {
                 None
             };
+            if crate::motion::enabled() {
+                let source = match fill {
+                    Fill::Made => 0,
+                    Fill::Video { .. } => 1,
+                    Fill::Unmap if counts.host_wrote => 2,
+                    Fill::Unmap => 3,
+                };
+                MOTION_BYTES[source].fetch_add(f.total, Relaxed);
+                if snapshot.is_some() {
+                    MOTION_BYTES[4].fetch_add(f.total, Relaxed);
+                    if baseline.as_deref().is_some_and(Option::is_some) {
+                        MOTION_BYTES[5].fetch_add(f.total, Relaxed);
+                    }
+                }
+            }
             // Compare under the same per-copy lock used to publish. Never
             // advance a baseline on allocation, detile or staging failure.
             if let Some(new) = snapshot.as_ref()
@@ -4225,6 +4240,13 @@ fn fed_check(resource: crate::object::This) {
 // drain do not need the registry upload queue or its arena lock.
 static OBJECT_UPLOADS: Mutex<Vec<ObjectUpload>> = Mutex::new(Vec::new());
 pub(crate) static SAVED_BAND_BYTES: AtomicU64 = AtomicU64::new(0);
+static MOTION_BYTES: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+pub(crate) fn report_motion() {
+    let [made, video, host_write, unmap, eligible, repeated] =
+        MOTION_BYTES.each_ref().map(|n| n.swap(0, Relaxed));
+    tracing::info!(made, video, host_write, unmap, eligible, repeated, "motion: texture source bytes");
+}
 
 /// Compact dirty bands into a single upload allocation. Destination Y is
 /// in texels, while source row counts are in elements (including BC blocks).
