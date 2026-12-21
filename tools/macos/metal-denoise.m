@@ -8,7 +8,9 @@ typedef struct { uint64_t address, texture, size; } Entry;
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 3) return 2;
+        if (argc != 2 && argc != 3) return 2;
+        const int passes = argc == 3 ? 10 : 42;
+        const int repeats = argc == 3 ? 1 : 8;
         NSError *err = nil;
         id<MTLDevice> d = MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> q = [d newCommandQueue];
@@ -52,8 +54,8 @@ int main(int argc, char **argv) {
         MTLCaptureManager *m = MTLCaptureManager.sharedCaptureManager;
         NSData *reference = nil;
         MTLRegion rect = MTLRegionMake2D(0,0,W/2,H);
-        for (int pass = 0; pass <= 10; pass++) {
-            if (pass == 10) {
+        for (int pass = 0; pass < passes + (argc == 3); pass++) {
+            if (pass == passes) {
                 MTLCaptureDescriptor *cap = [MTLCaptureDescriptor new];
                 cap.captureObject = d;
                 cap.destination = MTLCaptureDestinationGPUTraceDocument;
@@ -80,7 +82,8 @@ int main(int argc, char **argv) {
                 [e useResource:cb usage:MTLResourceUsageRead];
                 for (int i = 0; i <= 4; i++) if (i != 1)
                     [e useResource:t[i] usage:i == 4 ? MTLResourceUsageWrite : MTLResourceUsageRead];
-                [e dispatchThreadgroups:MTLSizeMake(N,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+                for (int n = 0; n < repeats; n++)
+                    [e dispatchThreadgroups:MTLSizeMake(N,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
                 [e endEncoding];
                 [cmd commit];
                 [cmd waitUntilCompleted];
@@ -92,13 +95,13 @@ int main(int argc, char **argv) {
                     different += pixels[i] != pixels[0];
                 }
                 printf("%d %s %.3f us written=%u distinct_from_first=%u\n", pass,
-                    scattered ? "scattered" : "raster", (cmd.GPUEndTime-cmd.GPUStartTime)*1e6, changed, different);
+                    scattered ? "scattered" : "raster", (cmd.GPUEndTime-cmd.GPUStartTime)*1e6/repeats, changed, different);
                 if (changed != W*H/2 || !different) return 1;
                 if (!reference) reference = [NSData dataWithBytes:pixels length:W*H*2];
                 if (memcmp(reference.bytes, pixels, reference.length)) return 1;
             }
         }
-        [m stopCapture];
+        if (argc == 3) [m stopCapture];
         free(pixels);
         puts("All packed outputs identical");
     }
