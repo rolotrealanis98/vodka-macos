@@ -10810,6 +10810,123 @@ impl Module {
         }
     }
 
+    pub(crate) fn metal_buffer_reuse(&mut self) {
+        static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let mode = MODE.get_or_init(|| std::env::var("LARP_MACOS_BUFFER_REUSE").unwrap_or_default());
+        if !matches!(mode.as_str(), "profile" | "1") || self.blocks.is_empty() {
+            return;
+        }
+        let hash = crate::emit::by_hash::current_hash();
+        // Preserve the exact luminance-floor access documented below.
+        if hash == 0x5e43_6c09_d90e_d218 { return; }
+        let [loads, words, redundant, trimmed, skipped] = self.metal_buffer_plan(mode == "1");
+        eprintln!("Metal buffers {hash:016x} loads={loads} words={words} redundant={redundant} trimmed={trimmed} skipped={skipped}");
+    }
+
+    // Work on the final live reads, after widening and rematerialization.
+    // Reuse a scalar from an earlier dominating load without widening the
+    // original memory access. Leave status and whole-aggregate uses alone.
+    fn metal_buffer_plan(&mut self, apply: bool) -> [usize; 5] {
+        let tree = self.dominator_tree();
+        let immutable = !self.stores_to_buffers();
+        let mut used = vec![0u8; self.insts.len()];
+        for block in &self.blocks {
+            for &id in block.phis.iter().chain(&block.body) {
+                let op = &self.insts[id as usize].op;
+                if let Op::Extract(V::Inst(src), lane @ 0..=3) = *op {
+                    used[src as usize] |= 1 << lane;
+                } else {
+                    for_each_operand(op, |v| {
+                        if let V::Inst(src) = v { used[src as usize] = 255; }
+                    });
+                }
+            }
+        }
+        let mut stats = [0usize; 5];
+        let mut seen: FxHashMap<_, Vec<(usize, u32, u32)>> = FxHashMap::default();
+        let mut redirects = FxHashMap::default();
+        let mut trims = FxHashMap::default();
+        for &b in &tree.order {
+            for &id in &self.blocks[b].body {
+                let Op::Call(f, args) = &self.insts[id as usize].op else { continue };
+                let name = &self.funcs[*f as usize].name;
+                let cb = name.starts_with("dx.op.cbufferLoadLegacy.");
+                if !cb && !name.starts_with("dx.op.rawBufferLoad.") && !name.starts_with("dx.op.bufferLoad.") {
+                    continue;
+                }
+                stats[0] += 1;
+                let mask = used[id as usize];
+                let raw = self.raw_read_args(V::Inst(id));
+                if mask == 0 || mask > 15 || (!cb && (raw.is_none() || self.raw_srv_load(id).is_none()
+                    || !(immutable || self.is_host_table_read(id)))) {
+                    stats[4] += 1;
+                    continue;
+                }
+                let width = raw.map_or(4, |(_, _, n)| n);
+                if mask >> width != 0 { continue; }
+                stats[1] += width as usize;
+                let mut needed = mask;
+                for lane in 0..width {
+                    if mask & (1 << lane) == 0 { continue; }
+                    // Dynamic addresses must match exactly. For constant raw
+                    // offsets, compare the byte address of each component.
+                    let address = match self.int_k(args[2]) {
+                        Some((32, at)) if !cb => (None, at + 4 * u64::from(lane)),
+                        _ => (Some(args[2]), u64::from(lane)),
+                    };
+                    let prior = seen.entry((*f, args[1], address)).or_default();
+                    if let Some(&(_, src, component)) = prior.iter().rev().find(|&&(block, _, _)| {
+                        block == b || Self::dominates(&tree.idom, block, b)
+                    }) {
+                        redirects.insert((id, lane), (src, component));
+                        needed &= !(1 << lane);
+                        stats[2] += 1;
+                    } else {
+                        prior.push((b, id, lane));
+                    }
+                }
+                if !cb && needed != 0 {
+                    let lo = needed.trailing_zeros();
+                    let end = 8 - needed.leading_zeros();
+                    // Only advance constant byte addresses. Keep alignment
+                    // truthful and reject wrap, even for unused lanes.
+                    if lo > 0 && let Some((32, at)) = self.int_k(args[2])
+                        && at % 4 == 0 && at + 4 * u64::from(width - 1) <= u64::from(u32::MAX)
+                    {
+                        trims.insert(id, (at as u32 + 4 * lo, lo, end - lo));
+                        stats[3] += lo as usize;
+                    }
+                }
+            }
+        }
+        if apply && (!redirects.is_empty() || !trims.is_empty()) {
+            for (&id, &(addr, _, width)) in &trims {
+                let (at, mask, align) = (self.i32(addr), self.i8(((1 << width) - 1) as u8), self.i32(4));
+                if let Op::Call(_, args) = &mut self.insts[id as usize].op {
+                    args[2] = at;
+                    args[4] = mask;
+                    args[5] = align;
+                }
+            }
+            for block in &self.blocks {
+                for &id in &block.body {
+                    if let Op::Extract(V::Inst(src), lane) = &mut self.insts[id as usize].op {
+                        if let Some(&(from, component)) = redirects.get(&(*src, *lane)) {
+                            *src = from;
+                            *lane = component;
+                        }
+                        if let Some(&(_, shift, _)) = trims.get(src) {
+                            *lane -= shift;
+                        }
+                    }
+                }
+            }
+            self.drop_dead();
+            self.narrow_raw_loads();
+        }
+        stats
+    }
+
     /// Trims unused trailing components from wide
     /// `dx.op.rawBufferLoad.{f32,i32}` calls (`mask` in `{3, 7, 15}`), reducing
     /// VGPR return-tuple pressure and L1 memory bandwidth.
@@ -19160,6 +19277,38 @@ mod pr3145_tests {
         // Original had 7 selects; collapsing + factoring leaves only 2 selects:
         // `select(c3 & c2 & c1, false, select(d, x, y))`!
         assert_eq!(select_count, 2, "7 nested duplicated selects should collapse to 2");
+    }
+
+    #[test]
+    fn metal_buffer_reuse_tracks_rebased_lanes_and_excludes_status() {
+        let mut s = Shader::new(false);
+        let b = s.entry;
+        let h = s.root_srv_handle(3);
+        let undef = s.m.undef(s.t.i32);
+        let align = s.m.i32(4);
+        let mask = s.m.i8(15);
+        let out = s.m.global("out", s.t.f32, 3);
+        let mut reads = Vec::new();
+        for (offset, lane) in [(64, 2), (72, 0), (80, 4), (0xffff_fffc, 2)] {
+            let at = s.m.i32(offset);
+            let value = s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, s.t.res_ret, 139, &[h, at, undef, mask, align]);
+            let x = s.m.extract(b, value, lane);
+            let dest = if lane == 4 { s.m.global("status", s.t.i32, 3) } else { out };
+            s.m.store(b, dest, x);
+            reads.push((value, x));
+        }
+        s.m.terminate(b, Term::Ret);
+        assert_eq!(s.m.metal_buffer_plan(false), [4, 12, 1, 2, 1]);
+        assert_eq!(calls(&s.m, b, "dx.op.rawBufferLoad.f32").len(), 4);
+        s.m.metal_buffer_plan(true);
+        assert_eq!(calls(&s.m, b, "dx.op.rawBufferLoad.f32").len(), 3);
+        for &(value, offset) in &[(reads[0].0, 72), (reads[2].0, 80), (reads[3].0, 0xffff_fffc)] {
+            let args = s.m.call_args(value, "dx.op.rawBufferLoad.f32").unwrap();
+            assert_eq!(s.m.int_k(args[2]), Some((32, offset)));
+        }
+        for &(_, x) in &reads[..2] {
+            assert!(matches!(s.m.op_of(x), Some(Op::Extract(src, 0)) if *src == reads[0].0));
+        }
     }
 
     #[test]
