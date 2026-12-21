@@ -2333,18 +2333,6 @@ impl Module {
         if crate::emit::host_metal() && metal_pages::enabled() {
             self.guard_metal_page_reads();
         }
-        if Self::dense_read_mode().is_some() {
-            let mut reads = 0;
-            let mut words = 0;
-            for &id in self.blocks.iter().flat_map(|b| &b.body) {
-                if let Some((_, _, width)) = self.raw_read_args(V::Inst(id)) {
-                    reads += 1;
-                    words += width;
-                }
-            }
-            let hash = crate::emit::by_hash::current_hash();
-            eprintln!("Metal dense {hash:016x} reads={reads} words={words}");
-        }
     }
 
     fn relax_class_products(&mut self) -> bool {
@@ -9321,26 +9309,13 @@ impl Module {
     /// Merges contiguous non-overlapping raw-buffer SRV `rawBufferLoad` calls in
     /// the same block and memory region (up to 4 dwords, `mask = 1/3/7`) into a
     /// single wide load placed at the earliest load in the run.
-    // Compare final raw-load masks for exactly the programs in a lighting trace.
-    // The mask counts requested dwords, not cache transactions or DRAM bytes.
-    fn dense_read_mode() -> Option<bool> {
-        static MODE: std::sync::OnceLock<(bool, HashSet<u64>)> = std::sync::OnceLock::new();
-        let (dense, hashes) = MODE.get_or_init(|| {
-            let spec = std::env::var("LARP_MACOS_DENSE_READS").unwrap_or_default();
-            let (mode, list) = spec.split_once(':').unwrap_or_default();
-            (mode == "dense", list.split(',').filter_map(|s| u64::from_str_radix(s, 16).ok()).collect())
-        });
-        (!hashes.is_empty() && crate::emit::host_metal()
-            && hashes.contains(&crate::emit::by_hash::current_hash())).then_some(*dense)
-    }
-
     fn coalesce_raw_loads(&mut self, aggressive_wide: bool) -> bool {
-        self.widen_regions(aggressive_wide, self.abi_wide() && Self::bindless_wide(), Self::dense_read_mode() == Some(true))
+        self.widen_regions(aggressive_wide, self.abi_wide() && Self::bindless_wide())
     }
 
-    fn widen_regions(&mut self, aggressive_wide: bool, bindless: bool, dense: bool) -> bool {
+    fn widen_regions(&mut self, aggressive_wide: bool, bindless: bool) -> bool {
         let wide = self.abi_wide();
-        let base_hole = if dense { 0 } else if wide { 8 } else { 4 };
+        let base_hole = if wide { 8 } else { 4 };
         let mut repl_extract: FxHashMap<(u32, u32), (V, u32)> = FxHashMap::default();
         let mut only_extract_uses = vec![true; self.insts.len()];
         for blk in &self.blocks {
@@ -14504,25 +14479,6 @@ mod tests {
         for b in [left, right] {
             assert_eq!(calls(m, b, "dx.op.rawBufferLoad.f32").len(), 2);
             assert_eq!(calls(m, b, "dx.op.createHandleFromHeap").len(), 2);
-        }
-    }
-
-    #[test]
-    fn dense_reads_keep_adjacent_words_but_skip_the_gap() {
-        for dense in [false, true] {
-            let mut s = Shader::new(false);
-            let b = s.entry;
-            let h = s.root_srv_handle(3);
-            for offset in [0, 4, 12] {
-                let at = s.m.i32(offset);
-                let read = raw(&mut s, b, h, at, false);
-                s.m.extract(b, read, 0);
-            }
-            s.m.terminate(b, Term::Ret);
-            s.m.widen_regions(true, true, dense);
-            let widths: Vec<_> = s.m.blocks[b].body.iter().filter_map(|&id|
-                s.m.raw_read_args(V::Inst(id)).map(|v| v.2)).collect();
-            assert_eq!(widths, if dense { vec![2, 1] } else { vec![4] });
         }
     }
 
