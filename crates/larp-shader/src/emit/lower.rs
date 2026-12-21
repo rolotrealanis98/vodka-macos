@@ -1239,6 +1239,89 @@ pub(super) fn computed_with_readers(p: &Program, readers: &Readers, v: Value, de
     false
 }
 
+// WinMac c497761 (Alexey), adapted by vodka-macos ee7f16fb. The high
+// product is exact; the low product corrects the rounding of the sum.
+fn unorm_reciprocal(bits: u32) -> Option<(u32, u32)> {
+    match bits {
+        2 => Some((0x3eaa_aaa8, 0x33aa_aaab)),
+        8 => Some((0x3b80_8000, 0x3380_8081)),
+        10 => Some((0x3a80_2000, 0x3080_2008)),
+        _ => None,
+    }
+}
+
+fn metal_split_unorm() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    super::host_metal()
+        && *ON.get_or_init(|| std::env::var("LARP_MACOS_SPLIT_UNORM").as_deref() == Ok("1"))
+}
+
+fn metal_wave_pair() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    super::host_metal()
+        && *ON.get_or_init(|| std::env::var("LARP_MACOS_WAVE_PAIR").as_deref() == Ok("1"))
+}
+
+// vodka-macos ee7f16fb: only one of two full waves contains group thread
+// zero. Its logical base is 0, the other's 32, regardless of lane ordering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SplitBase {
+    Counter(u32),
+    Vote,
+}
+
+impl SplitBase {
+    fn reserve(group: u32, lds: &mut u32, vote: bool) -> Self {
+        if vote && group == 64 {
+            return Self::Vote;
+        }
+        let slot = *lds;
+        *lds += 1;
+        Self::Counter(slot)
+    }
+}
+
+fn voted_wave_base(s: &mut Shader) -> V {
+    let e = s.entry;
+    let flat = s.op(e, "flattenedThreadIdInGroup.i32", Attr::ReadNone, s.t.i32, 96, &[]);
+    let zero = s.m.i32(0);
+    let first = s.m.cmp(e, pred::EQ, flat, zero);
+    let low = s.op(e, "waveAnyTrue", Attr::NoUnwind, s.t.i1, 113, &[first]);
+    let high = s.m.i32(32);
+    s.m.select(e, low, zero, high)
+}
+
+#[test]
+fn metal_split_unorm_matches_every_code() {
+    for bits in [2, 8, 10] {
+        let (hi, lo) = unorm_reciprocal(bits).unwrap();
+        let (hi, lo) = (f32::from_bits(hi), f32::from_bits(lo));
+        let max = (1u32 << bits) - 1;
+        for code in 0..=max {
+            let x = code as f32;
+            let reference = ((code as f64 / max as f64) as f32).to_bits();
+            assert_eq!(f64::from(x * hi), f64::from(x) * f64::from(hi));
+            assert_eq!((x * hi + x * lo).to_bits(), reference);
+            assert_eq!(x.mul_add(hi, x * lo).to_bits(), reference);
+        }
+    }
+}
+
+#[test]
+fn only_two_full_waves_can_skip_the_counter() {
+    for group in 1..=1024 {
+        for enabled in [false, true] {
+            let mut lds = 17;
+            let base = SplitBase::reserve(group, &mut lds, enabled);
+            if enabled && group == 64 {
+                assert_eq!((base, lds), (SplitBase::Vote, 17));
+            } else {
+                assert_eq!((base, lds), (SplitBase::Counter(17), 18));
+            }
+        }
+    }
+}
+
 struct Lower<'a> {
     s: Shader,
     x: &'a Parts<'a>,
@@ -1389,9 +1472,8 @@ struct Lower<'a> {
     exchange_bank_adds: HashSet<u32>,
     exchange_trailing_syncs: HashSet<u32>,
     exchange_sites: Vec<super::bitcode::ExchangeSite>,
-    /// A console wave64 program in host waves of 32: the LDS dword counting the console threads
-    /// handed to host waves (`wave_base`), and the base made in the entry block.
-    halves: Option<u32>,
+    /// How a console wave64 is assigned to host waves, and the cached base.
+    halves: Option<SplitBase>,
     wave_base: Option<V>,
     /// Vertex and mesh outputs holding 16-bit values: row, whether two per
     /// dword, and the row packed after it.
@@ -3716,8 +3798,7 @@ impl<'a> Lower<'a> {
         let mut exchange: Option<(u32, bool, Vec<bool>)> = None;
         let mut exchange_bank_stride: Option<u32> = None;
         let mut exchange_bank_pairs: u8 = 1;
-        // a console wave64 program in host waves of 32: the LDS dword of `wave_base`'s counter
-        let mut halves: Option<u32> = None;
+        let mut halves = None;
         // by hash: the blocks every lane runs are those the whole console wave reaches together
         let mut alike = None;
         let mut batch_slots: Option<(u32, u32)> = None;
@@ -3915,9 +3996,7 @@ impl<'a> Lower<'a> {
                 }
             }
             if wave == 32 && x.native.wave64 {
-                // console threads go to host waves in the order the waves take them (`wave_base`)
-                halves = Some(s.lds_dwords);
-                s.lds_dwords += 1;
+                halves = Some(SplitBase::reserve(group, &mut s.lds_dwords, metal_wave_pair()));
             }
             // a stripped form: one dword per host wave of a group, for the waves to say
             // together whether a lane is left at a branch the form left out (`gone`)
@@ -7000,14 +7079,21 @@ impl<'a> Lower<'a> {
 
     /// A console wave64 program in host waves of 32: the first console thread of this host wave
     /// (0, 32, 64, ...). A GPU need not give a host wave consecutive thread indices (NVIDIA's
-    /// 8 x 8 groups), so each wave takes the next 32 from an LDS counter instead: every thread
+    /// 8 x 8 groups). Outside the two-wave vote each wave takes 32 from an LDS counter: every thread
     /// zeroes it, the group meets, each wave's first lane adds 32 and the wave takes what it
     /// found. Branch-free, in the entry block, which every thread runs.
     fn wave_base(&mut self) -> Option<V> {
-        let slot = self.halves?;
+        let halves = self.halves?;
         if let Some(v) = self.wave_base {
             return Some(v);
         }
+        let SplitBase::Counter(slot) = halves else {
+            let base = voted_wave_base(&mut self.s);
+            self.s.flags |= flags::WAVE_OPS;
+            self.wave_base = Some(base);
+            eprintln!("Metal pair {:016x}", super::by_hash::current_hash());
+            return Some(base);
+        };
         let (e, i32t) = (self.s.entry, self.s.t.i32);
         let lds = self.s.lds();
         let k = self.s.m.i32(slot);
@@ -10723,8 +10809,18 @@ impl<'a> Lower<'a> {
             let x = match numeric {
                 Numeric::Unorm => {
                     let f = self.s.m.cast(c, Cast::UiToFp, field, f32t);
-                    let max = self.s.m.f32((((1u64 << w) - 1) as f32).to_bits());
-                    let q = self.s.m.bin(c, Bin::SDiv, f, max);
+                    let q = if let Some((high, low)) = unorm_reciprocal(w)
+                        && metal_split_unorm()
+                    {
+                        eprintln!("Metal unorm {:016x} {w}", super::by_hash::current_hash());
+                        let hi = self.s.m.f32(high);
+                        let lo = self.s.m.f32(low);
+                        let correction = self.s.m.bin(c, Bin::Mul, f, lo);
+                        self.fmad(f, hi, correction)
+                    } else {
+                        let max = self.s.m.f32((((1u64 << w) - 1) as f32).to_bits());
+                        self.s.m.bin(c, Bin::SDiv, f, max)
+                    };
                     float(self, q)
                 }
                 Numeric::Snorm => {
