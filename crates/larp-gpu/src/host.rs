@@ -9032,7 +9032,30 @@ impl Host {
             }
         }
         let ahead = coalesce.is_none();
-        self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
+        // Snapshot before find() can publish a texture via Hosted::texture.
+        // No earlier flight can reference an unpublished destination. A
+        // ready Shows-only entry stays at rest (no transition or GPU access).
+        // Copies from existing textures and replacements retain the wait.
+        static FRESH: OnceLock<bool> = OnceLock::new();
+        let fresh = *FRESH.get_or_init(|| larp_core::host::on_macos()
+            && std::env::var("LARP_MACOS_FRESH_MIPS").as_deref() == Ok("1"))
+            && ops.iter().all(|op| match op {
+                Op::Upload { into, .. } | Op::GpuUpload { into, .. } => into.made().is_none() && !into.ready(),
+                Op::Shows { hosted, .. } => hosted.ready() || hosted.made().is_none(),
+                Op::Copy { .. } => false,
+            });
+        if fresh {
+            // Private upload/scratch buffers have their normal retirement
+            // holds. Later compute consumers must still wait for the upload.
+            self.sends_made.store(true, Ordering::Relaxed);
+            if self.has_flights(crate::queues::COMPUTE, 0) {
+                static NOTE: std::sync::Once = std::sync::Once::new();
+                NOTE.call_once(|| tracing::info!("Metal fresh mip upload overlapped compute"));
+                crate::cardzones::fresh_mips();
+            }
+        } else {
+            self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
+        }
         let Some((lease, list)) = self.small_list() else {
             fail(format_args!("no host list for the mip handles' copies"));
         };
@@ -11930,12 +11953,6 @@ impl Host {
         };
         if late {
             crate::submitzones::to(crate::submitzones::Place::Execute);
-            // Only shorten the sends_at dependency. The title's group
-            // marks and the full flight fence still cover all their lists.
-            static EARLY: OnceLock<bool> = OnceLock::new();
-            let early = defer_sends_signal && !lists.is_empty() && ends.first() != Some(&0)
-                && *EARLY.get_or_init(|| larp_core::host::on_macos() && crate::queues::async_compute()
-                    && std::env::var("LARP_MACOS_UPLOAD_FENCE").as_deref() == Ok("1"));
             let signalled = crate::submitzones::host(|| {
                 // The compute queue's lists and the relay's fetch go to the
                 // queues one at a time ([`Host::behind_fetch`]).
@@ -11946,20 +11963,7 @@ impl Host {
                 });
                 // Prepend coalesced `GRAPHICS` helper lists into this batch and
                 // shift group end indices accordingly.
-                if early {
-                    let prefix = prelude_sends.as_ref().expect("deferred graphics sends");
-                    // All graphics dependencies have been installed, including
-                    // those for the title lists. Keep the copy wait ahead of
-                    // both batches and resource retirement at the final fence.
-                    self.behind_copies(queue);
-                    crate::cardzones::layers_flush_prepended(self, queue);
-                    // SAFETY: same closed prefix as prepend_into, on its queue.
-                    unsafe { crate::residency::execute(&self.queues[queue], &prefix.lists) };
-                    let value = self.signal(&mut submitted, queue)?;
-                    self.sends_at.store(value, Ordering::Release);
-                    static NOTE: std::sync::Once = std::sync::Once::new();
-                    NOTE.call_once(|| tracing::info!("Metal graphics upload fence separated"));
-                } else if let Some(ref mut prelude) = prelude_sends {
+                if let Some(ref mut prelude) = prelude_sends {
                     prelude.prepend_into(&mut lists, &mut ends);
                 }
                 // A group that would end with the submission's last list
@@ -11992,7 +11996,7 @@ impl Host {
             if let Some(ref mut prelude) = prelude_sends {
                 prelude.finish(self);
             }
-            if defer_sends_signal && !early {
+            if defer_sends_signal {
                 let mark = marks.first().copied().unwrap_or(fence);
                 self.sends_at.store(mark, Ordering::Release);
             }

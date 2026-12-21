@@ -456,6 +456,10 @@ pub(crate) fn layer_close(list: &ID3D12GraphicsCommandList) {
 pub(crate) const WAIT_COPY: u8 = 1;
 /// For the other host queue's fence.
 pub(crate) const WAIT_OTHER: u8 = 2;
+static FRESH_MIPS: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn fresh_mips() {
+    FRESH_MIPS.fetch_add(1, Ordering::Relaxed);
+}
 // Upper five bits give the reasons for a graphics/compute dependency.
 // Keep combinations separate: attributing a whole gap to each overcounts.
 pub(crate) fn cross_wait(queue: usize, why: usize) {
@@ -893,6 +897,7 @@ pub(crate) fn report() {
         return;
     }
     let frames = FRAMES.swap(0, Ordering::Relaxed).max(1) as f64;
+    tracing::info!(overlaps = FRESH_MIPS.swap(0, Ordering::Relaxed), frames, "fresh mip batches with compute in flight");
     let mut all: Vec<(f64, f64, f64, String)> = Vec::new();
     let mut queues = [(0.0, 0); 2];
     // The draws again by the program of their last stage: one pixel
