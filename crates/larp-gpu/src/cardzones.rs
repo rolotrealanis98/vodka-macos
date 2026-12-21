@@ -899,6 +899,9 @@ pub(crate) fn report() {
         let mut mesh_ticks = 0;
         let mut other_draw_ticks = 0;
         let mut dispatch_ticks = 0;
+        let mut dispatch_stretches = 0;
+        let mut clamp_ticks = 0;
+        let mut clamp_stretches = 0;
         let mut helper_ticks = 0;
         let mut other_ticks = 0;
         for (name, s) in &sums {
@@ -906,7 +909,11 @@ pub(crate) fn report() {
             if matches!(name.as_str(), "aa-A" | "aa-B" | "ab-A" | "ab-B") {
                 tracing::info!(arm = name.as_str(), queue, hz, ticks = s.ticks, samples = s.stretches, "live RCAS dispatch timing");
             }
-            if let Some(programs) = name.strip_prefix(DRAWS) {
+            if name.contains("layer: single dispatch clamp") {
+                clamp_ticks += s.ticks;
+                clamp_stretches += s.stretches;
+                helper_ticks += s.ticks;
+            } else if let Some(programs) = name.strip_prefix(DRAWS) {
                 if programs.starts_with("mesh ") {
                     mesh_ticks += s.ticks;
                 } else {
@@ -918,6 +925,7 @@ pub(crate) fn report() {
                 helper_ticks += s.ticks;
             } else if name.starts_with("compute ") || name == "dispatches" || name.contains(" [compute ") {
                 dispatch_ticks += s.ticks;
+                dispatch_stretches += s.stretches;
             } else {
                 other_ticks += s.ticks;
             }
@@ -925,6 +933,12 @@ pub(crate) fn report() {
         tracing::info!(
             queue,
             dispatch_ms = format_args!("{:.3}", ms(dispatch_ticks) / frames),
+            dispatch_stretches = format_args!("{:.2}", dispatch_stretches as f64 / frames),
+            clamp_ms = format_args!("{:.4}", ms(clamp_ticks) / frames),
+            clamp_stretches = format_args!("{:.2}", clamp_stretches as f64 / frames),
+            inside_ms = format_args!("{:.3}", ms(gaps.inside.ticks) / frames),
+            unsent_ms = format_args!("{:.3}", ms(gaps.unsent.ticks) / frames),
+            cross_ms = format_args!("{:.3}", ms(gaps.sent_behind[WAIT_OTHER as usize].ticks) / frames),
             helper_ms = format_args!("{:.3}", ms(helper_ticks) / frames),
             other_ms = format_args!("{:.3}", ms(other_ticks) / frames),
             gap_ms = format_args!("{:.3}", ms(gaps.all.ticks) / frames),
