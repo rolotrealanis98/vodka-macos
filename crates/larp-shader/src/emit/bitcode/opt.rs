@@ -10891,7 +10891,7 @@ impl Module {
                     // Only advance constant byte addresses. Keep alignment
                     // truthful and reject wrap, even for unused lanes.
                     if lo > 0 && let Some((32, at)) = self.int_k(args[2])
-                        && at % 4 == 0 && at + 4 * u64::from(width - 1) <= u64::from(u32::MAX)
+                        && at % 4 == 0 && at + 4 * u64::from(width - 1) <= 0x7fff_ffc0
                     {
                         trims.insert(id, (at as u32 + 4 * lo, lo, end - lo));
                         stats[3] += lo as usize;
@@ -19292,6 +19292,11 @@ mod pr3145_tests {
         for (offset, lane) in [(64, 2), (72, 0), (80, 4), (0xffff_fffc, 2)] {
             let at = s.m.i32(offset);
             let value = s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, s.t.res_ret, 139, &[h, at, undef, mask, align]);
+            // Model the post-fold IR, including a synthetic wrapping address
+            // that Shader::op would normally clamp before this pass runs.
+            let V::Inst(id) = value else { unreachable!() };
+            let Op::Call(_, args) = &mut s.m.insts[id as usize].op else { unreachable!() };
+            args[2] = at;
             let x = s.m.extract(b, value, lane);
             let dest = if lane == 4 { s.m.global("status", s.t.i32, 3) } else { out };
             s.m.store(b, dest, x);
