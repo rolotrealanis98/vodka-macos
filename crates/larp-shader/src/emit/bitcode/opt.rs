@@ -8943,6 +8943,13 @@ impl Module {
     fn relieve_pressure(&mut self, remat: bool, schedule: bool) {
         let tree = self.dominator_tree();
         let (_, _, _, _, peaks, _) = self.compute_liveness_info(&tree);
+        let hash = crate::emit::by_hash::current_hash();
+        // The two most expensive graphics-queue compute programs on Metal.
+        // The switch is part of the translation key; leave other programs alone.
+        let trial = schedule && crate::emit::host_metal()
+            && matches!(hash, 0x0ea6_fac3_8d09_6770 | 0x495c_6013_589a_fd60)
+            && std::env::var("LARP_MACOS_COMPUTE_READS").as_deref() == Ok("1");
+        let mut moved = 0;
         let observation = AdaObservation::current();
         let pressure = observation.is_some_and(AdaObservation::pressure);
         let latency = observation.is_some_and(|o| {
@@ -8963,12 +8970,17 @@ impl Module {
                 && Self::schedule_room(peaks[b])
                 && observation.is_none_or(|o| !o.pressure() && Self::schedule_room(o.registers))
             {
-                if latency {
-                    self.schedule_read_window(b, 24, true);
+                if trial {
+                    moved += self.schedule_read_window(b, 24, true, true);
+                } else if latency {
+                    self.schedule_read_window(b, 24, true, false);
                 } else {
                     self.schedule_reads(b);
                 }
             }
+        }
+        if trial {
+            eprintln!("Metal compute reads: shader={hash:016x} moved={moved} peak={}", peaks.iter().max().unwrap_or(&0));
         }
     }
 
@@ -9029,12 +9041,13 @@ impl Module {
     }
 
     fn schedule_reads(&mut self, b: usize) {
-        self.schedule_read_window(b, 12, false);
+        self.schedule_read_window(b, 12, false, false);
     }
 
-    fn schedule_read_window(&mut self, b: usize, window: usize, explicit_lod: bool) {
+    fn schedule_read_window(&mut self, b: usize, window: usize, explicit_lod: bool, across_extracts: bool) -> usize {
         let mut body = std::mem::take(&mut self.blocks[b].body);
         let mut floor = 0;
+        let mut moved = 0;
         for end in 1..body.len() {
             let id = body[end];
             let Op::Call(f, args) = &self.insts[id as usize].op else {
@@ -9050,20 +9063,25 @@ impl Module {
             let mut begin = end;
             while begin > floor.max(end.saturating_sub(window)) {
                 let prior = body[begin - 1];
-                if args.contains(&V::Inst(prior))
-                    || !matches!(
-                        self.insts[prior as usize].op,
-                        Op::Bin(..) | Op::Cast(..) | Op::Cmp(..) | Op::Select(..)
-                    )
-                {
+                // ExtractValue is a register projection, not a memory access.
+                // Never cross a producer of an argument, another read, a
+                // wave operation, store or barrier.
+                let independent = match self.insts[prior as usize].op {
+                    Op::Bin(..) | Op::Cast(..) | Op::Cmp(..) | Op::Select(..) => true,
+                    Op::Extract(..) => across_extracts,
+                    _ => false,
+                };
+                if !independent || args.contains(&V::Inst(prior)) {
                     break;
                 }
                 begin -= 1;
             }
+            moved += usize::from(begin != end);
             body[begin..=end].rotate_right(1);
             floor = end + 1;
         }
         self.blocks[b].body = body;
+        moved
     }
 
     fn delay_input_casts(&mut self) {
@@ -13612,6 +13630,32 @@ mod tests {
             .map(V::Inst)
             .filter(|&v| m.call_args(v, name).is_some())
             .collect()
+    }
+
+    #[test]
+    fn metal_read_schedule_respects_coordinates_and_store_boundaries() {
+        for across in [false, true] {
+            let mut m = Module::default();
+            let b = m.new_block();
+            let i = m.int(32);
+            let ptr = m.global("out", i, 3);
+            let result = m.named_struct("Pair", vec![i, i]);
+            let ty = m.func_ty(result, vec![i]);
+            let f = m.function("dx.op.textureLoad.i32", ty, Some(Attr::ReadOnly), false);
+            let zero = m.i32(0);
+            let first = m.call(b, f, vec![zero]);
+            let coord = m.extract(b, first, 0);
+            let other = m.extract(b, first, 1);
+            let second = m.call(b, f, vec![coord]);
+            m.store(b, ptr, other);
+            let third = m.call(b, f, vec![zero]);
+            let moved = m.schedule_read_window(b, 24, true, across);
+            let order: Vec<_> = m.blocks[b].body.iter().copied().map(V::Inst).collect();
+            assert_eq!(moved, usize::from(across));
+            assert_eq!(order[0..2], [first, coord]);
+            assert_eq!(order[2..4], if across { [second, other] } else { [other, second] });
+            assert_eq!(order[5], third);
+        }
     }
 
     #[test]
