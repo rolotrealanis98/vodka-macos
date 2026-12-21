@@ -1075,6 +1075,8 @@ pub(crate) fn pipeline(p: &crate::pipeline::host::HostPipeline) -> Cow<'static, 
             tracing::info!("GPU pass name {} {}", s.shader.hash, s.shader.pass_name().unwrap_or("unknown"));
             if s.shader.pass_name().is_some_and(|n| n.starts_with("CS_RaytracingResolve_")) {
                 tracing::info!("GPU resolve layout {} {:p} {}", s.shader.hash, p.root.as_raw(), s.translated().host.has_promotions());
+            } else {
+                tracing::info!("GPU compute layout {} {:p} {}", s.shader.hash, p.root.as_raw(), s.translated().host.has_promotions());
             }
         }
         let programs: Vec<Cow<'static, str>> = p.stages.iter().map(|s| program(s.shader.stage, &s.shader.hash)).collect();
