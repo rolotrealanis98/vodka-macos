@@ -3937,10 +3937,10 @@ fn feed_made(
         }
         for (resource, kind, host, layout, f, _) in jobs {
             let tiled = &tiled[..layout.size as usize];
-            let baseline = crate::perf_flags::macos_streaming().then(|| lock(&host.uploaded_bands));
+            let mut baseline = crate::perf_flags::macos_streaming().then(|| lock(&host.uploaded_bands));
+            // Avoid hashing one-time initial fills and every video frame.
             let snapshot = if baseline.is_some() && kind != 0 && from == 0 && host.flags() & 7 == 0
-                && !counts.host_wrote
-                && !matches!(fill, Fill::Video { .. }) && host.shape()[2] == 1
+                && !counts.host_wrote && fill == Fill::Unmap && host.shape()[2] == 1
             {
                 larp_formats::texture::bands::Snapshot::capture(&layout, tiled)
             } else {
@@ -3988,9 +3988,10 @@ fn feed_made(
             // Queued before the host copy is said fed: a list that finds it
             // fed is submitted after this upload's drain.
             lock(&OBJECT_UPLOADS).push(ObjectUpload { host: host.clone(), buffer, copies });
-            if let Some(mut slot) = baseline {
+            if let Some(slot) = baseline.as_deref_mut() {
                 *slot = snapshot;
             }
+            drop(baseline);
             fed.push((resource, host));
         }
     });
