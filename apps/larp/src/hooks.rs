@@ -1333,7 +1333,7 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(PHASE_INVOKE.load(Ordering::Acquire)) };
     let record = || larp_hle::modules::placement::with_recording_priority(|| original(phase));
-    if !larp_tracy::ON {
+    if PHASE_NAMES.get().is_none() {
         return record();
     }
     // SAFETY: the title's record of the phase, which it is about to read.
@@ -1350,14 +1350,15 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
 /// Call before the title runs.
 pub fn render_phases(blake3_hex: &str, base: usize) {
     let priority = larp_hle::modules::placement::recording_priority_enabled();
-    if !larp_tracy::ON && !priority {
+    let profile = larp_tracy::ON || larp_hle::cardzones::pass_times();
+    if !profile && !priority {
         return;
     }
     let Some(phases) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases) else {
         tracing::warn!(priority, "hook: no render phase hook for this build");
         return;
     };
-    if larp_tracy::ON {
+    if profile {
         name_phases(phases);
     }
     let f = phases.invoke;

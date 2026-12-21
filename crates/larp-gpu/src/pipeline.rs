@@ -245,6 +245,10 @@ impl Translated {
 }
 
 impl Shader {
+    pub(crate) fn pass_name(&self) -> Option<&str> {
+        make::entry_name(&self.container)
+    }
+
     /// Returns whether this compute shader has a spilled user-data table
     /// (console ray-tracing structure builder), caching the result (#1700).
     pub(crate) fn is_builder_spilled(&self) -> bool {

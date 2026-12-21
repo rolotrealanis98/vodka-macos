@@ -166,6 +166,11 @@ pub fn title_records(what: Option<&'static str>) -> Option<&'static str> {
     SCOPE.replace(what)
 }
 
+pub fn pass_times() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    times() && *ON.get_or_init(|| std::env::var("LARP_PASS_TIMES").as_deref() == Ok("1"))
+}
+
 /// The timestamps of a list and where they are read.
 struct Stamps {
     heap: ID3D12QueryHeap,
@@ -730,11 +735,19 @@ static SUMS: [Mutex<Option<std::collections::HashMap<String, Sum>>>; 2] = [const
 fn sum(queue: usize, marks: &[Mark], t: &[u64]) {
     let mut sums = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner());
     let sums = sums.get_or_insert_with(Default::default);
+    let passes = queue == 0 && pass_times();
     for (k, mark) in marks.iter().enumerate() {
         let ticks = t[k + 1].saturating_sub(t[k]);
-        let s = match sums.get_mut(mark.name.as_ref()) {
+        let scoped;
+        let name = if passes && let Some(scope) = mark.scope && mark.name.starts_with("compute ") {
+            scoped = format!("{}|{scope}", mark.name);
+            scoped.as_str()
+        } else {
+            mark.name.as_ref()
+        };
+        let s = match sums.get_mut(name) {
             Some(s) => s,
-            None => sums.entry(mark.name.as_ref().to_owned()).or_default(),
+            None => sums.entry(name.to_owned()).or_default(),
         };
         s.stretches += 1;
         s.ticks += ticks;
@@ -899,6 +912,8 @@ pub(crate) fn report() {
         let mut mesh_ticks = 0;
         let mut other_draw_ticks = 0;
         let mut dispatch_ticks = 0;
+        let mut passes = String::new();
+        let profile = queue == 0 && pass_times();
         let mut helper_ticks = 0;
         let mut other_ticks = 0;
         for (name, s) in &sums {
@@ -918,9 +933,22 @@ pub(crate) fn report() {
                 helper_ticks += s.ticks;
             } else if name.starts_with("compute ") || name == "dispatches" || name.contains(" [compute ") {
                 dispatch_ticks += s.ticks;
+                if profile {
+                    use std::fmt::Write;
+                    let _ = write!(passes, "{}:{}:{};", s.ticks, s.stretches, name);
+                }
             } else {
                 other_ticks += s.ticks;
             }
+        }
+        if profile {
+            let mut rest = passes.as_str();
+            while !rest.is_empty() {
+                let end = rest[..rest.floor_char_boundary(4096.min(rest.len()))].rfind(';').map_or(rest.len(), |i| i + 1);
+                tracing::info!("GPU pass entries {}", &rest[..end]);
+                rest = &rest[end..];
+            }
+            tracing::info!("GPU pass end {hz} {frames} {dispatch_ticks}");
         }
         tracing::info!(
             queue,
@@ -1023,6 +1051,9 @@ const DRAWS: &str = "draws: ";
 /// and joined by " + ". Made once per pipeline and kept.
 pub(crate) fn pipeline(p: &crate::pipeline::host::HostPipeline) -> Cow<'static, str> {
     Cow::Borrowed(p.card_name.get_or_init(|| {
+        if p.compute && pass_times() && let Some(s) = p.stages.first() {
+            tracing::info!("GPU pass name {} {}", s.shader.hash, s.shader.pass_name().unwrap_or("unknown"));
+        }
         let programs: Vec<Cow<'static, str>> = p.stages.iter().map(|s| program(s.shader.stage, &s.shader.hash)).collect();
         let text = match (p.compute, programs.is_empty()) {
             (true, true) => "dispatches".to_owned(),
