@@ -343,30 +343,22 @@ fn build() -> &'static [u8; 32] {
 // Hundreds of material variants alternate in the same resolve. Use the
 // stock descriptor tables so variants can share their root signature.
 // Select the same ABI for warmup, live translation and DXIL reload.
-fn shared_tables(container: &[u8]) -> bool {
-    static FLAGS: OnceLock<(bool, bool)> = OnceLock::new();
-    let &(resolve, lighting) = FLAGS.get_or_init(|| {
-        let enabled = |key| larp_core::host::on_macos() && std::env::var(key).as_deref() == Ok("1");
-        (enabled("LARP_MACOS_RESOLVE_TABLES"), enabled("LARP_MACOS_LIGHT_TABLES"))
-    });
-    (resolve || lighting) && table_entry(container, resolve, lighting)
+fn resolve_tables(container: &[u8]) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| larp_core::host::on_macos()
+        && std::env::var("LARP_MACOS_RESOLVE_TABLES").as_deref() == Ok("1"))
+        && resolve_entry(container)
 }
 
-fn table_entry(container: &[u8], resolve: bool, lighting: bool) -> bool {
-    match crate::cullfirst::program_name(container).map(crate::cullfirst::bare) {
-        Some("CS_RaytracingResolve") => resolve,
-        Some("CS_SetShadowMaskIndirectArgs" | "CS_DenoiseShadowMaskLDSPacked"
-            | "CS_GenerateShadowMasks_HairOnly" | "CS_GenerateShadowMasks_Checkerboard_NoHair"
-            | "CS_ShadowMaskPrunePrescalarizedLightMask" | "CS_ClearShaderBins"
-            | "CS_GenerateRayBins" | "CS_ClearRayBins" | "CS_RayBudgeting_Fill") => lighting,
-        _ => false,
-    }
+fn resolve_entry(container: &[u8]) -> bool {
+    crate::cullfirst::program_name(container)
+        .is_some_and(|s| crate::cullfirst::bare(s) == "CS_RaytracingResolve")
 }
 
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
-    if shared_tables(container) {
+    if resolve_tables(container) {
         return host_shader_unpromoted(container);
     }
     let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
@@ -439,7 +431,7 @@ pub(crate) fn cached_dxil(container: &[u8], quad: bool) -> Option<Vec<u8>> {
 
 /// Variant-aware persistence probe (promoted vs unpromoted fallback).
 pub(crate) fn cached_dxil_variant(container: &[u8], quad: bool, unpromoted: bool) -> Option<Vec<u8>> {
-    let unpromoted = unpromoted || (!quad && shared_tables(container));
+    let unpromoted = unpromoted || (!quad && resolve_tables(container));
     let variant = match (quad, unpromoted) {
         (false, false) => Variant::Base,
         (true, false) => Variant::Quad,
@@ -1383,20 +1375,12 @@ mod tests {
 
     #[test]
     fn only_resolve_materials_select_the_shared_table_layout() {
-        let resolve_entry = |c: &[u8]| table_entry(c, true, false);
         assert!(resolve_entry(b"\0billboard_nobump:CS_RaytracingResolve_f21e9178_Wrapped\0"));
         assert!(resolve_entry(b"CS_RaytracingResolve_0db46314_Wrapped"));
         for other in ["PS_RaytracingResolve", "CS_RaytracingResolve_Hair", "CS_GenerateRayBins"] {
             assert!(!resolve_entry(format!("{other}_abcd1234_Wrapped").as_bytes()));
         }
         assert!(!resolve_entry(b"CS_RaytracingResolve_0db46314"));
-        for name in ["CS_DenoiseShadowMaskLDSPacked", "CS_SetShadowMaskIndirectArgs", "CS_GenerateRayBins"] {
-            let entry = format!("group:{name}_1234abcd_Wrapped");
-            assert!(!resolve_entry(entry.as_bytes()));
-            assert!(table_entry(entry.as_bytes(), false, true));
-        }
-        assert!(!table_entry(b"CS_RaytracingResolve_0db46314_Wrapped", false, true));
-        assert!(!table_entry(b"CS_GenerateRayBins_Other_1234abcd_Wrapped", true, true));
     }
 
     #[test]
