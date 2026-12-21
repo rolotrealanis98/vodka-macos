@@ -28,6 +28,22 @@ pub(super) fn enabled() -> bool {
     requested(super::super::host_metal(), value.as_deref())
 }
 
+// WinMac #381 (gabri-sanchez): keep rounding and saturation in half
+// precision. Retain the existing MODE, modifier and fast-float guards.
+pub(super) fn half_ops() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_OPS.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_MACOS_HALF_OPS").as_deref() == Ok("1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_OPS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Alu {
     Add,
@@ -38,6 +54,7 @@ pub(super) enum Alu {
     Max,
     Fma,
     Fmac,
+    Round(u32),
 }
 
 impl Alu {
@@ -52,6 +69,10 @@ impl Alu {
             "v_max_f16" if fast_fp => Self::Max,
             "v_fma_f16" => Self::Fma,
             "v_fmac_f16" => Self::Fmac,
+            "v_rndne_f16" if fast_fp && half_ops() => Self::Round(26),
+            "v_floor_f16" if fast_fp && half_ops() => Self::Round(27),
+            "v_ceil_f16" if fast_fp && half_ops() => Self::Round(28),
+            "v_trunc_f16" if fast_fp && half_ops() => Self::Round(29),
             _ => return None,
         })
     }
@@ -88,23 +109,36 @@ impl Lower<'_> {
     }
 
     /// A native result as a zero-extended 16-bit register word.
-    pub(super) fn native_result(&mut self, op: Alu, xs: &[V]) -> V {
+    pub(super) fn native_result(&mut self, op: Alu, xs: &[V], clamp: bool) -> V {
         let c = self.cur;
-        let (a, b) = (xs[0], xs[1]);
+        let a = xs[0];
         let value = match op {
-            Alu::Add => self.s.m.bin(c, Bin::Add, a, b),
-            Alu::Sub => self.s.m.bin(c, Bin::Sub, a, b),
-            Alu::ReverseSub => self.s.m.bin(c, Bin::Sub, b, a),
-            Alu::Mul => self.s.m.bin(c, Bin::Mul, a, b),
+            Alu::Round(opcode) => {
+                let half = self.s.m.half();
+                self.s.op(c, "unary.f16", Attr::ReadNone, half, opcode, &[a])
+            }
+            Alu::Add => self.s.m.bin(c, Bin::Add, a, xs[1]),
+            Alu::Sub => self.s.m.bin(c, Bin::Sub, a, xs[1]),
+            Alu::ReverseSub => self.s.m.bin(c, Bin::Sub, xs[1], a),
+            Alu::Mul => self.s.m.bin(c, Bin::Mul, a, xs[1]),
             Alu::Min | Alu::Max => {
                 let half = self.s.m.half();
                 let opcode = if matches!(op, Alu::Max) { 35 } else { 36 };
-                self.s.op(c, "binary.f16", Attr::ReadNone, half, opcode, &[a, b])
+                self.s.op(c, "binary.f16", Attr::ReadNone, half, opcode, xs)
             }
             Alu::Fma | Alu::Fmac => {
                 let half = self.s.m.half();
-                self.s.op(c, "tertiary.f16", Attr::ReadNone, half, 46, &[a, b, xs[2]])
+                self.s.op(c, "tertiary.f16", Attr::ReadNone, half, 46, xs)
             }
+        };
+        if clamp || matches!(op, Alu::Round(_)) {
+            eprintln!("Metal halfops {:016x}", super::super::by_hash::current_hash());
+        }
+        let value = if clamp {
+            let half = self.s.m.half();
+            self.s.op(c, "unary.f16", Attr::ReadNone, half, 7, &[value])
+        } else {
+            value
         };
         let word = self.s.m.int(16);
         let bits = self.s.m.cast(c, Cast::Bitcast, value, word);
@@ -118,11 +152,15 @@ impl Lower<'_> {
             Ok(l.native_half(bits, v.abs >> k & 1 != 0, v.neg >> k & 1 != 0))
         };
         let a = source(self, 0)?;
+        if matches!(op, Alu::Round(_)) {
+            let result = self.native_result(op, &[a], v.clamp);
+            return self.write_half(inst, result, guard);
+        }
         let b = source(self, 1)?;
         let result = match op {
             Alu::Fma => {
                 let addend = source(self, 2)?;
-                self.native_result(op, &[a, b, addend])
+                self.native_result(op, &[a, b, addend], v.clamp)
             }
             Alu::Fmac => {
                 // FMAC reads the same half of the destination it overwrites.
@@ -133,9 +171,9 @@ impl Lower<'_> {
                     bits = self.s.m.bin(self.cur, Bin::LShr, bits, shift);
                 }
                 let acc = self.native_half(bits, false, false);
-                self.native_result(op, &[a, b, acc])
+                self.native_result(op, &[a, b, acc], v.clamp)
             }
-            _ => self.native_result(op, &[a, b]),
+            _ => self.native_result(op, &[a, b], v.clamp),
         };
         self.write_half(inst, result, guard)
     }
@@ -205,6 +243,20 @@ mod tests {
             check_abi(&fallback, false);
             assert_eq!(fallback, emit(false, body));
         }
+    }
+
+    #[test]
+    fn half_rounding_and_saturation_avoid_float_conversion_only_in_nearest_mode() {
+        let add = vop3(0x132, 0, 257, 258, 0);
+        let previous = super::TEST_OPS.replace(Some(true));
+        for body in [[add[0] | 1 << 15, add[1]], vop3(0x1db, 0, 257, 0, 0)] {
+            let names = dxil_names(&emit(true, &body));
+            let fast = crate::emit::shader_opt() & crate::emit::FAST_FP != 0;
+            assert_eq!(names.iter().any(|s| s == "dx.op.unary.f16"), fast, "{names:?}");
+            let zero = [0xBF80_0000 | 0x24 << 16 | 3 << 2, body[0], body[1]];
+            assert_eq!(emit(true, &zero), emit(false, &zero));
+        }
+        super::TEST_OPS.set(previous);
     }
 
     #[test]

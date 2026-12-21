@@ -14877,7 +14877,8 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         let i32t = self.s.t.i32;
         let f32t = self.s.t.f32;
-        if self.native_f16 && self.mode16 == Some(0) && v.omod == 0 && !v.clamp && v.sdwa.is_none()
+        if self.native_f16 && self.mode16 == Some(0) && v.omod == 0 && v.sdwa.is_none()
+            && (!v.clamp || self.fast_fp() && native16::half_ops())
             && let Some(op) = native16::Alu::scalar(name, self.fast_fp())
         {
             return self.native_scalar(inst, op, guard);
@@ -15198,7 +15199,8 @@ impl<'a> Lower<'a> {
         if v.omod != 0 || !float && (v.clamp || v.neg != 0 || v.neg_hi != 0) {
             return Err("modifiers on a packed integer operation");
         }
-        let native = if self.native_f16 && self.mode16 == Some(0) && !v.clamp {
+        let native = if self.native_f16 && self.mode16 == Some(0)
+            && (!v.clamp || self.fast_fp() && native16::half_ops()) {
             native16::Alu::packed(op, self.fast_fp())
         } else {
             None
@@ -15228,7 +15230,7 @@ impl<'a> Lower<'a> {
                 }
             }
             let r = if let Some(alu) = native {
-                self.native_result(alu, &xs)
+                self.native_result(alu, &xs, v.clamp)
             } else if float {
                 let mut f = match op {
                     "add_f16" => self.s.m.bin(c, Bin::Add, xs[0], xs[1]),
