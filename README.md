@@ -312,6 +312,22 @@ Each pair takes one snapshot of the saved game and uses separate prefixes and
 caches under `~/.cache/vodka-macos/translator-comparison/city1/`. Use a new
 name for each repeat. For a 1080p comparison, add `--output 1080p` to both runs.
 
+For a scripted **CrossArch motion benchmark**, use `--run NAME --motion control`
+and then the same `NAME` with `--motion candidate`. Both require `--real-frames
+--streaming` and windowed mode. The control disables partial texture uploads
+and descriptor layout reuse together. Both use fresh copies of the pair's
+save and share the benchmark-only `motion16` prefix and shader cache. Run
+serially, warm the route under a different name first, and reverse the order
+on repeats. Run `--prewarm` on both sides for full shader preparation.
+
+After 30 consecutive frames with at least 2,500 draws, the hidden route
+allows 15 seconds to settle, then spends 55 seconds standing, panning,
+tilting and walking. It sends virtual stick input, not a fixed camera path:
+compare draw counts and verify the save reaches free control. Report each
+`translator-comparison/NAME/crossarch-{control,candidate}/game.log` with
+`python3 tools/macos/rates.py LOG --motion`. Times are between game presents;
+they do not measure visible display latency.
+
 For a 720p internal / 1080p output comparison without generated frames, close
 the game before starting, then run one side at a time:
 
