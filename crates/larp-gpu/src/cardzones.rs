@@ -898,6 +898,9 @@ pub(crate) fn report() {
         // hundreds of pairs. These are whole draws, including pixel work.
         let mut mesh_ticks = 0;
         let mut other_draw_ticks = 0;
+        let mut dispatch_ticks = 0;
+        let mut helper_ticks = 0;
+        let mut other_ticks = 0;
         for (name, s) in &sums {
             #[cfg(feature = "replay")]
             if matches!(name.as_str(), "aa-A" | "aa-B" | "ab-A" | "ab-B") {
@@ -911,8 +914,22 @@ pub(crate) fn report() {
                 }
                 let last = programs.rsplit(" + ").next().unwrap_or(programs);
                 *last_stage.entry(last.to_owned()).or_default() += ms(s.ticks) / frames;
+            } else if name.starts_with("layer: ") {
+                helper_ticks += s.ticks;
+            } else if name.starts_with("compute ") || name == "dispatches" || name.contains(" [compute ") {
+                dispatch_ticks += s.ticks;
+            } else {
+                other_ticks += s.ticks;
             }
         }
+        tracing::info!(
+            queue,
+            dispatch_ms = format_args!("{:.3}", ms(dispatch_ticks) / frames),
+            helper_ms = format_args!("{:.3}", ms(helper_ticks) / frames),
+            other_ms = format_args!("{:.3}", ms(other_ticks) / frames),
+            gap_ms = format_args!("{:.3}", ms(gaps.all.ticks) / frames),
+            "GPU non-draw time per frame; inter-list gaps separate"
+        );
         if mesh_ticks != 0 {
             tracing::info!(
                 queue,

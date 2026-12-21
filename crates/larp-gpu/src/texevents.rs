@@ -3954,6 +3954,16 @@ fn feed_made(
                     Fill::Unmap => 3,
                 };
                 MOTION_BYTES[source].fetch_add(f.total, Relaxed);
+                if source == 3 && baseline.is_some() && snapshot.is_none() {
+                    let reason = if kind == 0 { 0 }
+                        else if from != 0 || host.flags() & 7 != 0 || host.shape()[2] != 1 { 1 }
+                        else if layout.desc.dimension != larp_formats::texture::Dimension::Tex2d
+                            || layout.slices != 1 || layout.thick || layout.desc.samples != 1 { 2 }
+                        else if layout.mips[0].tail.is_some() { 3 }
+                        else if layout.size < 256 * 1024 { 4 }
+                        else { 5 };
+                    MOTION_REJECTS[reason].fetch_add(f.total, Relaxed);
+                }
                 if snapshot.is_some() {
                     MOTION_BYTES[4].fetch_add(f.total, Relaxed);
                     if baseline.as_deref().is_some_and(Option::is_some) {
@@ -4241,11 +4251,15 @@ fn fed_check(resource: crate::object::This) {
 static OBJECT_UPLOADS: Mutex<Vec<ObjectUpload>> = Mutex::new(Vec::new());
 pub(crate) static SAVED_BAND_BYTES: AtomicU64 = AtomicU64::new(0);
 static MOTION_BYTES: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static MOTION_REJECTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 pub(crate) fn report_motion() {
     let [made, video, host_write, unmap, eligible, repeated] =
         MOTION_BYTES.each_ref().map(|n| n.swap(0, Relaxed));
     tracing::info!(made, video, host_write, unmap, eligible, repeated, "motion: texture source bytes");
+    let [placed, protected, dimension, tail, small, other] =
+        MOTION_REJECTS.each_ref().map(|n| n.swap(0, Relaxed));
+    tracing::info!(placed, protected, dimension, tail, small, other, "motion: full unmap bytes");
 }
 
 /// Compact dirty bands into a single upload allocation. Destination Y is
