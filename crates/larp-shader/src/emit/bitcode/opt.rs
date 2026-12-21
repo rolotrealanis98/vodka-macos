@@ -1661,14 +1661,10 @@ impl Module {
         if mode != SinkRematMode::CrossBlockRematAndIntraBlock {
             return;
         }
-        self.sink_local(&tree, false);
-    }
-
-    fn sink_local(&mut self, tree: &Tree, alu_only: bool) {
-        let (cross_idx, words, _, live_out, peaks, _) = self.compute_liveness_info(tree);
+        let (cross_idx, words, _, live_out, _, _) = self.compute_liveness_info(&tree);
         let effects = self.effects();
         for &b in &tree.order {
-            if self.blocks[b].body.len() < 12 || (alu_only && peaks[b] < 48) {
+            if self.blocks[b].body.len() < 12 {
                 continue;
             }
             let mut body = std::mem::take(&mut self.blocks[b].body);
@@ -1680,10 +1676,6 @@ impl Module {
             while idx > 0 {
                 idx -= 1;
                 let id = body[idx];
-                if alu_only && !matches!(self.insts[id as usize].op,
-                    Op::Bin(..) | Op::Cast(..) | Op::Cmp(..) | Op::Select(..)) {
-                    continue;
-                }
                 if !self.is_sinkable_pure(&effects, id) {
                     continue;
                 }
@@ -1760,55 +1752,6 @@ impl Module {
             }
             self.blocks[b].body = body;
         }
-    }
-
-    // Restrict the trial to the compute hashes measured in the lighting phase.
-    // No memory, wave, barrier or control instruction changes relative order.
-    fn metal_light_live(&mut self) {
-        static TARGETS: std::sync::OnceLock<HashSet<u64>> = std::sync::OnceLock::new();
-        let targets = TARGETS.get_or_init(|| std::env::var("LARP_MACOS_LIGHT_LIVE")
-            .unwrap_or_default().split(',').filter_map(|h| u64::from_str_radix(h, 16).ok()).collect());
-        let hash = crate::emit::by_hash::current_hash();
-        if !targets.contains(&hash) {
-            return;
-        }
-        let tree = self.dominator_tree();
-        let (_, _, _, _, peaks, before) = self.compute_liveness_info(&tree);
-        let mut changed = 0;
-        let mut after = before;
-        if before >= 48 {
-            let saved: Vec<_> = self.blocks.iter().map(|b| b.body.clone()).collect();
-            self.sink_local(&tree, true);
-            let (_, _, _, _, new, _) = self.compute_liveness_info(&tree);
-            // Local reordering leaves live-in/out sets unchanged, so each
-            // block can independently keep only strict reductions.
-            for (b, old) in saved.into_iter().enumerate() {
-                if new[b] < peaks[b] {
-                    changed += 1;
-                } else {
-                    self.blocks[b].body = old;
-                }
-            }
-            after = self.compute_liveness_info(&tree).5;
-        }
-        let (mut ops, mut tex, mut buf, mut loads, mut stores) = (0, 0, 0, 0, 0);
-        for &id in self.blocks.iter().flat_map(|b| &b.body) {
-            ops += 1;
-            match &self.insts[id as usize].op {
-                Op::Call(f, _) => {
-                    let n = &self.funcs[*f as usize].name;
-                    if n.starts_with("dx.op.textureLoad") || n.starts_with("dx.op.sample") || n.starts_with("dx.op.textureGather") {
-                        tex += 1;
-                    } else if n.contains("BufferLoad.") || n.starts_with("dx.op.bufferLoad") || n.starts_with("dx.op.cbufferLoad") {
-                        buf += 1;
-                    }
-                }
-                Op::Load(..) => loads += 1,
-                Op::Store(..) => stores += 1,
-                _ => {}
-            }
-        }
-        eprintln!("Metal live {hash:016x} ops={ops} tex={tex} buf={buf} loads={loads} stores={stores} before={before} after={after} blocks={changed}");
     }
 
     /// Estimates exact CFG peak simultaneously live scalar/handle SSA values.
@@ -2370,9 +2313,6 @@ impl Module {
                 });
                 if remat || schedule {
                     self.relieve_pressure(remat, schedule);
-                }
-                if !self.pixel_stage && crate::emit::host_metal() {
-                    self.metal_light_live();
                 }
             }
             // Last, so that no pass after it finds a value moved from
@@ -16621,28 +16561,6 @@ mod pr3145_tests {
             })
             .collect();
         assert_eq!(lanes, vec![3, 0, 2, 1, 0, 0, 0, 2]);
-    }
-
-    #[test]
-    fn local_alu_sink_reduces_peak_without_reordering_calls() {
-        let Kit { mut m, b, writes, .. } = kit();
-        let one = m.i32(1);
-        let values: Vec<_> = (2..70).map(|i| {
-            let k = m.i32(i);
-            m.bin(b, Bin::Add, one, k)
-        }).collect();
-        for v in values {
-            m.call(b, writes, vec![v, one]);
-        }
-        m.terminate(b, Term::Ret);
-        let calls = |m: &Module| m.blocks[b].body.iter().copied()
-            .filter(|&i| matches!(m.insts[i as usize].op, Op::Call(..))).collect::<Vec<_>>();
-        let original = calls(&m);
-        let tree = m.dominator_tree();
-        assert!(m.peak_live_scalars() >= 68);
-        m.sink_local(&tree, true);
-        assert_eq!(calls(&m), original);
-        assert_eq!(m.peak_live_scalars(), 1);
     }
 
     #[test]
