@@ -322,8 +322,12 @@ impl Front {
         if op == Plain::SET_PIPELINE as u64 || op == RESET {
             crate::pipeline::recorded_bind(args[0] as This);
         }
-        self.words.push(op | (args.len() as u64) << 16);
+        let phase = profiled_dispatch(op);
+        self.words.push(op | ((args.len() as u64 + u64::from(phase)) << 16));
         self.words.extend_from_slice(args);
+        if phase {
+            self.words.push(crate::cardzones::phase_word());
+        }
         if self.words.len() >= chunk() {
             self.hand_over();
         }
@@ -2006,6 +2010,14 @@ plain! {
     SYNC_WAIT sync_wait = super::sync_wait, (flags: u32, control: u32, address: u64, size: u64);
 }
 
+// Only dispatch-capable plain commands have a trailing phase word, and
+// only while profiling. Each command can be replayed on a different worker.
+#[inline]
+fn profiled_dispatch(op: u64) -> bool {
+    (op == Plain::DISPATCH as u64 || op == Plain::DISPATCH_X as u64 || op == Plain::EXECUTE_INDIRECT as u64)
+        && crate::cardzones::pass_times()
+}
+
 const fn after(n: u64) -> u64 {
     Plain::END as u64 + n
 }
@@ -2480,6 +2492,14 @@ fn translate_inner<const TIME: bool>(
             continue;
         }
         if skip && op != CLOSE && op != RESET {
+            continue;
+        }
+        if profiled_dispatch(op) {
+            let (phase, args) = w.split_last().expect("profiled dispatch phase");
+            let old = crate::cardzones::replay_phase(*phase);
+            let ran = run_plain(op, list, args);
+            crate::cardzones::title_records(old);
+            debug_assert!(ran);
             continue;
         }
         if run_plain(op, list, w) {

@@ -156,6 +156,26 @@ pub(crate) fn frame() {
 thread_local! {
     /// What the title is recording on this thread ([`title_records`]).
     static SCOPE: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static PHASE: Cell<Option<u8>> = const { Cell::new(None) };
+}
+
+static PHASE_LABELS: [OnceLock<&'static str>; 256] = [const { OnceLock::new() }; 256];
+
+/// Keep a numeric label for workers that replay the title's commands later.
+pub fn recording_phase(id: Option<u8>, label: Option<&'static str>) -> Option<u8> {
+    if let (Some(i), Some(name)) = (id, label) {
+        PHASE_LABELS[i as usize].get_or_init(|| name);
+    }
+    PHASE.replace(id)
+}
+
+pub(crate) fn phase_word() -> u64 {
+    PHASE.get().map_or(256, u64::from)
+}
+
+pub(crate) fn replay_phase(word: u64) -> Option<&'static str> {
+    let label = PHASE_LABELS.get(word as usize).and_then(OnceLock::get).copied();
+    title_records(label)
 }
 
 /// Says what the title records on this thread from here on (`None`:

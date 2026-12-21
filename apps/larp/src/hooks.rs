@@ -1341,7 +1341,9 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
     let names = PHASE_NAMES.get().and_then(|names| names.get(id as usize)).copied();
     let _zone = larp_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
     let before = larp_hle::cardzones::title_records(names.map(|n| n.0));
+    let previous = larp_hle::cardzones::recording_phase(u8::try_from(id).ok(), names.map(|n| n.0));
     let result = record();
+    larp_hle::cardzones::recording_phase(previous, None);
     larp_hle::cardzones::title_records(before);
     result
 }
