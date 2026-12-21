@@ -31,6 +31,7 @@
 //! EXPRESS OR IMPLIED.
 
 use std::sync::LazyLock;
+pub mod bands;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A swizzle mode, by its hardware number (addrlib's `ADDR_SW_*` order).

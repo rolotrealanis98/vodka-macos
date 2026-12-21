@@ -3361,7 +3361,7 @@ pub(crate) struct ObjectUpload {
     /// The upload memory, and per subresource the footprint of its bytes
     /// in it.
     pub(crate) buffer: ID3D12Resource,
-    pub(crate) copies: Vec<(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+    pub(crate) copies: Vec<(u32, u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
 }
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for ObjectUpload {}
@@ -3829,7 +3829,8 @@ const LOCK_COUNTS: Counts = Counts { textures: LOCK_TEXTURES, bytes: LOCK_BYTES,
 /// no host copy (its making fills it), one the host wrote (unless `counts`
 /// takes those: a lock's write), one with no
 /// console layout, a texture made for placed views that does not take its
-/// contents from this memory's events. No event is skipped as a repeat.
+/// contents from this memory's events. On Mac, a read-only texture may
+/// reuse unchanged bands from its last successfully queued snapshot.
 /// With `from` above 0 only the levels from `from` of each slice go, and
 /// only their runs of the memory are read ([`runs`]; a texture whose slices
 /// are not the title's goes whole). The textures uploaded.
@@ -3935,13 +3936,37 @@ fn feed_made(
             hash = Some(hash_runs(tiled, &runs));
         }
         for (resource, kind, host, layout, f, _) in jobs {
+            let tiled = &tiled[..layout.size as usize];
+            let baseline = crate::perf_flags::macos_streaming().then(|| lock(&host.uploaded_bands));
+            let snapshot = if baseline.is_some() && kind != 0 && from == 0 && host.flags() & 7 == 0
+                && !counts.host_wrote
+                && !matches!(fill, Fill::Video { .. }) && host.shape()[2] == 1
+            {
+                larp_formats::texture::bands::Snapshot::capture(&layout, tiled)
+            } else {
+                None
+            };
+            // Compare under the same per-copy lock used to publish. Never
+            // advance a baseline on allocation, detile or staging failure.
+            if let Some(new) = snapshot.as_ref()
+                && let Some(old) = baseline.as_deref().and_then(Option::as_ref)
+                && let Some(ranges) = new.changed(old)
+                && let Some(bytes) = queue_bands(&host, &layout, tiled, &f, &ranges)
+            {
+                SAVED_BAND_BYTES.fetch_add(f.total.saturating_sub(bytes), Relaxed);
+                add(counts.textures + kind, 1);
+                add(counts.bytes + kind, bytes);
+                *baseline.expect("matched uploaded bands") = snapshot;
+                fed.push((resource, host));
+                continue;
+            }
             // A host copy fed already that misses an event keeps the last
             // one's contents: counted apart.
             let Some((buffer, offset, data)) = upload_then(f.total, |_| true, |_, cut| cut) else {
                 add(if host.fed() { EVENT_LOST } else { counts.left + kind }, 1);
                 continue;
             };
-            if !crate::texture::detile_into(&layout, &tiled[..layout.size as usize], data, &f.parts) {
+            if !crate::texture::detile_into(&layout, tiled, data, &f.parts) {
                 add(NOT_DETILED, 1);
                 if host.fed() {
                     add(EVENT_LOST, 1);
@@ -3955,7 +3980,7 @@ fn feed_made(
                 .map(|(p, &sub)| {
                     let mut footprint = p.footprint;
                     footprint.Offset += offset;
-                    (sub, footprint)
+                    (sub, 0, footprint)
                 })
                 .collect();
             add(counts.textures + kind, 1);
@@ -3963,6 +3988,9 @@ fn feed_made(
             // Queued before the host copy is said fed: a list that finds it
             // fed is submitted after this upload's drain.
             lock(&OBJECT_UPLOADS).push(ObjectUpload { host: host.clone(), buffer, copies });
+            if let Some(mut slot) = baseline {
+                *slot = snapshot;
+            }
             fed.push((resource, host));
         }
     });
@@ -4195,6 +4223,55 @@ fn fed_check(resource: crate::object::This) {
 // Object events already own their staged bytes. Their publication and
 // drain do not need the registry upload queue or its arena lock.
 static OBJECT_UPLOADS: Mutex<Vec<ObjectUpload>> = Mutex::new(Vec::new());
+pub(crate) static SAVED_BAND_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Compact dirty bands into a single upload allocation. Destination Y is
+/// in texels, while source row counts are in elements (including BC blocks).
+fn queue_bands(
+    host: &Arc<crate::resource::HostTexture>,
+    layout: &larp_formats::texture::Layout,
+    tiled: &[u8],
+    f: &Footprints,
+    ranges: &[std::ops::Range<u32>],
+) -> Option<u64> {
+    if ranges.is_empty() {
+        return Some(0);
+    }
+    let part = f.parts.first()?;
+    let fp = part.footprint.Footprint;
+    let block = layout.desc.block;
+    if part.mip != 0 || part.slice != 0 || f.subresources.first() != Some(&0)
+        || fp.Depth != 1 || fp.Height != layout.desc.height || fp.Width != layout.desc.width
+        || part.rows != layout.mips[0].height || !matches!(block, 1 | 4)
+    {
+        return None;
+    }
+    let mut total = 0u64;
+    let mut copies = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        let mut footprint = part.footprint;
+        footprint.Offset = total.next_multiple_of(PLACEMENT);
+        let y = r.start * block;
+        footprint.Footprint.Height = (r.end * block).min(fp.Height) - y;
+        total = footprint.Offset + u64::from(r.end - r.start) * u64::from(fp.RowPitch);
+        copies.push((0, y, footprint));
+    }
+    if total >= f.total {
+        return None;
+    }
+    let (buffer, offset, data) = upload_then(total, |_| true, |_, cut| cut)?;
+    for ((_, _, footprint), r) in copies.iter_mut().zip(ranges) {
+        let pitch = fp.RowPitch as usize;
+        let len = pitch * (r.end - r.start) as usize;
+        // SAFETY: the loop above reserved disjoint, placement-aligned bands
+        // of precisely len bytes, all within this upload cut.
+        let dst = unsafe { std::slice::from_raw_parts_mut(data.add(footprint.Offset as usize), len) };
+        layout.detile_band(tiled, r.clone(), dst, pitch).ok()?;
+        footprint.Offset += offset;
+    }
+    lock(&OBJECT_UPLOADS).push(ObjectUpload { host: host.clone(), buffer, copies });
+    Some(total)
+}
 
 /// The uploads into title texture objects' host copies that wait (`Host::
 /// object_send`, ahead of the submission's lists: their copy takes each

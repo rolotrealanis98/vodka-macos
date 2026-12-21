@@ -1204,6 +1204,8 @@ pub(crate) struct HostTexture {
     /// Its contents went up at one of the title's events (`crate::texevents`,
     /// the video write-back) since it was made.
     fed: std::sync::atomic::AtomicBool,
+    /// Serializes comparison and publication for this particular host copy.
+    pub(crate) uploaded_bands: std::sync::Mutex<Option<larp_formats::texture::bands::Snapshot>>,
     /// Diagnostics: a list recorded it in a write state since its last
     /// upload at a lock of a texture the host writes (`crate::texevents`
     /// `lock_written`; set in `HostList::uses`).
@@ -1953,6 +1955,7 @@ impl HostTexture {
             flags: desc.Flags.0 as u32,
             filled: false,
             fed: std::sync::atomic::AtomicBool::new(false),
+            uploaded_bands: std::sync::Mutex::new(None),
             #[cfg(feature = "diagnostics")]
             list_wrote: std::sync::atomic::AtomicBool::new(false),
             casts: Box::default(),

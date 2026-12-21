@@ -9307,7 +9307,7 @@ impl Host {
             (|| -> windows::core::Result<()> {
                 crate::barriers::record_textures(&list, &to_copy);
                 for u in &uploads {
-                    for &(subresource, footprint) in &u.copies {
+                    for &(subresource, y, footprint) in &u.copies {
                         let to = D3D12_TEXTURE_COPY_LOCATION {
                             pResource: std::mem::transmute_copy(&u.host.texture),
                             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
@@ -9318,7 +9318,7 @@ impl Host {
                             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
                         };
-                        list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                        list.CopyTextureRegion(&to, 0, y, 0, &from, None);
                     }
                 }
                 crate::barriers::record_textures(&list, &back);
@@ -15924,6 +15924,8 @@ impl Meter {
                 graphics_wait_compute_avg_ms = format_args!("{:.2}", clock_ms[4]),
                 compute_wait_graphics_avg_ms = format_args!("{:.2}", clock_ms[5]),
                 draws_per_frame = (drawn - self.drawn) / u64::from(self.frames),
+                texture_upload_bytes_saved = crate::texevents::SAVED_BAND_BYTES.swap(0, Ordering::Relaxed),
+                descriptor_entries_reused = crate::tablefill::REUSED_ENTRIES.swap(0, Ordering::Relaxed),
                 timing_enabled = hitch_threshold_us() != 0,
                 prep_avg_ms = format_args!("{:.2}", avg_ms(HITCH_PREP)),
                 gpu_wait_avg_ms = format_args!("{:.2}", avg_ms(HITCH_GPU_WAIT)),

@@ -1992,6 +1992,7 @@ struct Built {
     /// word was found from (`[0; 4]` for none / past the heap's end).
     prior: bool,
     layout: u64,
+    layout_cache: crate::tablefill::LayoutCache,
     records: Vec<[u64; 4]>,
     /// The entries and the bytes' slots of the list before, while a build
     /// reads them (kept for their room).
@@ -9018,7 +9019,7 @@ impl State {
             }
             built.entries.clear();
             built.bytes.clear();
-            tablefill::entries(described, &mut built.entries)?
+            tablefill::entries_cached(described, &mut built.entries, &mut built.layout_cache)?
         };
         let persistent = matches!(described, Described::Persistent(_));
         if persistent {

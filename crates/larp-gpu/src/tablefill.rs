@@ -113,11 +113,27 @@ pub(crate) fn unfilled(table: u64) -> Described {
     persistent().and_then(|p| p.at(table)).map_or(Described::None, Described::Persistent)
 }
 
+/// Adapted from skuza-oss/vodka #4727 (8186eb5). Cache structure only:
+/// resource readiness, slot records and heap generations are still checked.
+#[derive(Default)]
+pub(crate) struct LayoutCache {
+    header: Option<Layout>,
+    words: Vec<[u8; 4]>,
+    decoded: Vec<u32>,
+}
+
+pub(crate) static REUSED_ENTRIES: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
+    entries_cached(described, out, &mut LayoutCache::default())
+}
+
 /// The size in slots of the table `described` describes, with its entries
 /// put into `out` (each its index in the table, its class at
 /// [`CLASS_SHIFT`]), read from its layout now. None for no description or
 /// no layout. An entry at or past the table's size is left out (said once).
-pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
+pub(crate) fn entries_cached(described: Described, out: &mut Vec<u32>, cache: &mut LayoutCache) -> Option<u32> {
     let (layout, persistent) = match described {
         Described::None => return None,
         Described::Transient(layout) => (layout, false),
@@ -145,6 +161,11 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
         // arrays require no alignment, including for transient layouts.
         unsafe { std::slice::from_raw_parts((layout + 24) as *const [u8; 4], header.len()) }
     };
+    // Compare the bytes, never just the pointer. Larger runs already have
+    // the ARM64EC batch path. Keep the replay recorder on every decode.
+    if !cfg!(feature = "replay") && (4..64).contains(&words.len()) && crate::perf_flags::macos_streaming() {
+        return Some(cache.append(header, words, out));
+    }
     #[cfg(feature = "replay")]
     let start = out.len();
     let slots = decode(header, words, out);
@@ -153,7 +174,25 @@ pub(crate) fn entries(described: Described, out: &mut Vec<u32>) -> Option<u32> {
     Some(slots)
 }
 
-#[derive(Clone, Copy)]
+impl LayoutCache {
+    fn append(&mut self, header: Layout, words: &[[u8; 4]], out: &mut Vec<u32>) -> u32 {
+        if self.header == Some(header) && self.words == words {
+            out.extend_from_slice(&self.decoded);
+            REUSED_ENTRIES.fetch_add(self.decoded.len() as u64, Relaxed);
+        } else {
+            self.words.clear();
+            self.words.extend_from_slice(words);
+            let start = out.len();
+            decode(header, &self.words, out);
+            self.decoded.clear();
+            self.decoded.extend_from_slice(&out[start..]);
+            self.header = Some(header);
+        }
+        u32::from(header.count)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Layout {
     count: u16,
     // Layout bytes +10,+11,+12,+13,+15. Transient fills skip +10 and +12.
@@ -252,6 +291,25 @@ fn append_valid_entries(mut words: &[[u8; 4]], count: u32, runs: [usize; 3], out
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn carry_revalidates_raw_words_class_boundaries_and_slot_count() {
+        let mut cache = LayoutCache::default();
+        let mut header = Layout { count: 6, sizes: [0, 2, 0, 1, 1] };
+        let mut words = [0u32, 1, 4, 5].map(|v| (v << 16).to_le_bytes());
+        for step in 0..5 {
+            match step {
+                2 => words[1] = (3u32 << 16).to_le_bytes(),
+                3 => header.sizes = [0, 1, 0, 2, 1],
+                4 => header.count = 4,
+                _ => {}
+            }
+            let mut expected = vec![99];
+            let mut actual = expected.clone();
+            assert_eq!(cache.append(header, &words, &mut actual), decode(header, &words, &mut expected));
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn bulk_decode_appends_entries_and_fallback_omits_invalid_slots() {
