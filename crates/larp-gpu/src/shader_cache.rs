@@ -340,9 +340,27 @@ fn build() -> &'static [u8; 32] {
     })
 }
 
+// Hundreds of material variants alternate in the same resolve. Use the
+// stock descriptor tables so variants can share their root signature.
+// Select the same ABI for warmup, live translation and DXIL reload.
+fn resolve_tables(container: &[u8]) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| larp_core::host::on_macos()
+        && std::env::var("LARP_MACOS_RESOLVE_TABLES").as_deref() == Ok("1"))
+        && resolve_entry(container)
+}
+
+fn resolve_entry(container: &[u8]) -> bool {
+    crate::cullfirst::program_name(container)
+        .is_some_and(|s| crate::cullfirst::bare(s) == "CS_RaytracingResolve")
+}
+
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+    if resolve_tables(container) {
+        return host_shader_unpromoted(container);
+    }
     let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
     translation(container, Variant::Base, translate)
 }
@@ -413,6 +431,7 @@ pub(crate) fn cached_dxil(container: &[u8], quad: bool) -> Option<Vec<u8>> {
 
 /// Variant-aware persistence probe (promoted vs unpromoted fallback).
 pub(crate) fn cached_dxil_variant(container: &[u8], quad: bool, unpromoted: bool) -> Option<Vec<u8>> {
+    let unpromoted = unpromoted || (!quad && resolve_tables(container));
     let variant = match (quad, unpromoted) {
         (false, false) => Variant::Base,
         (true, false) => Variant::Quad,
@@ -1352,6 +1371,16 @@ mod tests {
             strips_of(false, false, false, false),
             Strips { vignette: true, gradient: true, dof: true, heat_haze: true }
         );
+    }
+
+    #[test]
+    fn only_resolve_materials_select_the_shared_table_layout() {
+        assert!(resolve_entry(b"\0billboard_nobump:CS_RaytracingResolve_f21e9178_Wrapped\0"));
+        assert!(resolve_entry(b"CS_RaytracingResolve_0db46314_Wrapped"));
+        for other in ["PS_RaytracingResolve", "CS_RaytracingResolve_Hair", "CS_GenerateRayBins"] {
+            assert!(!resolve_entry(format!("{other}_abcd1234_Wrapped").as_bytes()));
+        }
+        assert!(!resolve_entry(b"CS_RaytracingResolve_0db46314"));
     }
 
     #[test]
