@@ -284,6 +284,12 @@ pub(crate) struct ExchangeSite {
     pub pairs: u8,
 }
 
+impl ExchangeSite {
+    fn effects(&self) -> impl Iterator<Item = u32> + '_ {
+        self.stores[..usize::from(self.store_count)].iter().copied().chain([self.raw_sync, self.trailing_sync])
+    }
+}
+
 /// Function attributes of a `dx.op` declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Attr {
@@ -1645,6 +1651,72 @@ impl Module {
         (rpo, preds, idom)
     }
 
+    /// BareMetalVI's unused-exchange pass, before coalescing or bank rotation.
+    /// Every load from a site depends on its unique bank_add. Treat that
+    /// address as a use of both stores and both syncs, rather than rooting
+    /// these private effects unconditionally. A live store can in turn
+    /// consume an earlier exchange, including through a loop phi.
+    pub(crate) fn discard_unused_exchanges(
+        &mut self,
+        sites: &mut Vec<ExchangeSite>,
+        bank_adds: &mut HashSet<u32>,
+        trailing_syncs: &mut HashSet<u32>,
+    ) {
+        if sites.is_empty() {
+            return;
+        }
+        let mut owner = vec![None; self.insts.len()];
+        for (n, site) in sites.iter().enumerate() {
+            for id in site.effects().chain([site.bank_add]) {
+                owner[id as usize] = Some(n);
+            }
+        }
+        let mut work = Vec::new();
+        for block in &self.blocks {
+            for &id in &block.body {
+                // Keep all other calls, including title barriers, and all
+                // writes outside these exact compiler-generated sites.
+                if owner[id as usize].is_none()
+                    && matches!(self.insts[id as usize].op, Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) | Op::Call(..))
+                {
+                    work.push(id);
+                }
+            }
+            if let Some(Term::CondBr(V::Inst(id), ..)) = block.term {
+                work.push(id);
+            }
+        }
+        let mut live = vec![false; self.insts.len()];
+        while let Some(id) = work.pop() {
+            if std::mem::replace(&mut live[id as usize], true) {
+                continue;
+            }
+            if let Some(n) = owner[id as usize] && sites[n].bank_add == id {
+                work.extend(sites[n].effects());
+            }
+            for_each_operand(&self.insts[id as usize].op, |v| {
+                if let V::Inst(i) = v {
+                    work.push(i);
+                }
+            });
+        }
+        let before = sites.len();
+        sites.retain(|site| {
+            if live[site.bank_add as usize] {
+                return true;
+            }
+            bank_adds.remove(&site.bank_add);
+            trailing_syncs.remove(&site.trailing_sync);
+            false
+        });
+        if sites.len() != before {
+            for block in &mut self.blocks {
+                block.body.retain(|&i| live[i as usize]);
+                block.phis.retain(|&i| live[i as usize]);
+            }
+        }
+    }
+
     /// Coalesces consecutive independent same-block Wave64 half-wave exchanges
     /// into a single `dx.op.barrier(80, 9)` by placing each merged exchange into
     /// a disjoint 2-dword pair slice (`+2`, `+4`, `+6`) of the anchor's ping-pong
@@ -2518,6 +2590,55 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_exchanges_follow_transitive_uses_without_removing_title_sync() {
+        let mut s = crate::emit::shader::Shader::new(false);
+        let b = s.entry;
+        let zero = s.m.i32(0);
+        let mode = s.m.i32(9);
+        let arr = s.m.array(8, s.t.i32);
+        let lds = s.m.global("scratch", arr, 3);
+        let mut sites = Vec::new();
+        let mut exchange = |value| {
+            let base = s.m.bin(b, Bin::Add, zero, zero);
+            let V::Inst(bank_add) = base else { unreachable!() };
+            let ptr = s.m.element(b, lds, base);
+            let store = s.m.store_id(b, ptr, value);
+            let V::Inst(raw_sync) = s.op(b, "barrier", Attr::NoDuplicate, s.t.void, 80, &[mode]) else { unreachable!() };
+            let result = s.m.load(b, ptr);
+            let V::Inst(trailing_sync) = s.op(b, "barrier", Attr::NoDuplicate, s.t.void, 80, &[mode]) else { unreachable!() };
+            sites.push(ExchangeSite {
+                block: b, bank_add, stores: [store, 0], store_count: 1, raw_sync, trailing_sync, pairs: 1,
+            });
+            result
+        };
+        let first = exchange(zero);
+        let dead = exchange(first);
+        let last = exchange(first);
+        s.m.bin(b, Bin::Add, dead, dead);
+        let V::Inst(title) = s.op(b, "barrier", Attr::NoDuplicate, s.t.void, 80, &[mode]) else { unreachable!() };
+        let cond = s.m.cmp(b, pred::EQ, last, zero);
+        let yes = s.m.new_block();
+        let no = s.m.new_block();
+        s.m.terminate(b, Term::CondBr(cond, yes, no));
+        s.m.terminate(yes, Term::Ret);
+        s.m.terminate(no, Term::Ret);
+        let mut banks = sites.iter().map(|e| e.bank_add).collect();
+        let mut tails = sites.iter().map(|e| e.trailing_sync).collect();
+        let removed = sites[1];
+        s.m.discard_unused_exchanges(&mut sites, &mut banks, &mut tails);
+        let body = &s.m.blocks[b].body;
+        assert_eq!(sites.len(), 2);
+        assert!(body.contains(&title));
+        assert!(sites.iter().flat_map(ExchangeSite::effects).all(|i| body.contains(&i)));
+        assert!(removed.effects().all(|i| !body.contains(&i)));
+        assert!(!banks.contains(&removed.bank_add));
+        assert!(!tails.contains(&removed.trailing_sync));
+        s.m.ping_pong_exchanges(4, &banks, &tails);
+        assert!(s.m.blocks[b].body.contains(&title));
+        assert!(sites.iter().all(|e| s.m.blocks[b].body.contains(&e.raw_sync)));
+    }
 
     fn is_strict(strict: &[bool], value: V) -> bool {
         let V::Inst(i) = value else { unreachable!() };

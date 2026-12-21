@@ -4980,6 +4980,11 @@ impl<'a> Lower<'a> {
         }
         let mesh_shape = self.mesh_shape_now();
         if let Some(stride) = self.exchange_bank_stride {
+            self.s.m.discard_unused_exchanges(
+                &mut self.exchange_sites,
+                &mut self.exchange_bank_adds,
+                &mut self.exchange_trailing_syncs,
+            );
             if self.exchange_bank_pairs >= 2 && self.exchange_sites.len() >= 2 {
                 self.s.m.coalesce_exchanges(
                     self.exchange_bank_pairs,
