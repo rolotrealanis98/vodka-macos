@@ -19281,7 +19281,7 @@ mod pr3145_tests {
 
     #[test]
     fn metal_buffer_reuse_tracks_rebased_lanes_and_excludes_status() {
-        let mut s = Shader::new(false);
+        let mut s = crate::emit::shader::Shader::new(false);
         let b = s.entry;
         let h = s.root_srv_handle(3);
         let undef = s.m.undef(s.t.i32);
@@ -19299,9 +19299,11 @@ mod pr3145_tests {
         }
         s.m.terminate(b, Term::Ret);
         assert_eq!(s.m.metal_buffer_plan(false), [4, 12, 1, 2, 1]);
-        assert_eq!(calls(&s.m, b, "dx.op.rawBufferLoad.f32").len(), 4);
+        let count = |m: &Module| m.blocks[b].body.iter()
+            .filter(|&&i| m.call_args(V::Inst(i), "dx.op.rawBufferLoad.f32").is_some()).count();
+        assert_eq!(count(&s.m), 4);
         s.m.metal_buffer_plan(true);
-        assert_eq!(calls(&s.m, b, "dx.op.rawBufferLoad.f32").len(), 3);
+        assert_eq!(count(&s.m), 3);
         for &(value, offset) in &[(reads[0].0, 72), (reads[2].0, 80), (reads[3].0, 0xffff_fffc)] {
             let args = s.m.call_args(value, "dx.op.rawBufferLoad.f32").unwrap();
             assert_eq!(s.m.int_k(args[2]), Some((32, offset)));
