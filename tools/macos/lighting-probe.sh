@@ -2,6 +2,7 @@
 # Run from a clean checkout with an unused output directory. No game launch.
 # Arguments: container directory, Metal Shader Converter dylib, output directory.
 set -eu
+unset CDPATH
 test "$#" = 3 || { echo "usage: $0 CONTAINERS CONVERTER NEW_DIRECTORY" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
 src=$(cd "$1" && pwd)
