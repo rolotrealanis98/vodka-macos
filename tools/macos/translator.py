@@ -31,6 +31,7 @@ CROSS = "crossarch"
 DLL = "libcrossarchitecture.dll"
 SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
                 LARP_RT="hardware", LARP_RT_MISS="faulting", LARP_FRAME_RATE="30",
+                LARP_MACOS_RESOLVE_TABLES="1",
                 LARP_PERF_OVERLAY="1", LARP_DISPLAY_MODE="windowed",
                 LARP_RESOLUTION="1280x720", LARP_UPSCALER_SCALE="1.0",
                 LARP_FRAME_GENERATOR="dlss", LARP_FRAME_GENERATION="2x",
