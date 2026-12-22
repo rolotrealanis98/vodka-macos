@@ -1,5 +1,10 @@
 """Local-only session summary and staged renderer checks."""
 import json
+import ctypes
+import contextlib
+import threading
+import sys
+import os
 import math
 from pathlib import Path
 import re
@@ -60,10 +65,59 @@ def summary(lines):
                 timely=100*sum(v <= 20000 for v in intervals)/len(intervals) if intervals else None)
 
 
-def save(log, home):
+@contextlib.contextmanager
+def monitor(env, home, enabled):
+    """Publish changes in Darwin pressure without spawning sysctl per sample."""
+    levels = {1: "normal", 2: "warning", 4: "critical"}
+    observed = []
+    if not enabled or sys.platform != "darwin":
+        yield observed
+        return
+    query = ctypes.CDLL(None).sysctlbyname
+    stop = threading.Event()
+    ready = threading.Event()
+    path = home/f"host-pressure-{os.getpid()}"
+    env["LARP_MACOS_PRESSURE_FILE"] = "Z:" + str(path).replace("/", "\\")
+
+    def watch():
+        last = None
+        while not stop.is_set():
+            value = ctypes.c_int()
+            size = ctypes.c_size_t(ctypes.sizeof(value))
+            ok = query(b"kern.memorystatus_vm_pressure_level", ctypes.byref(value),
+                       ctypes.byref(size), None, 0) == 0
+            level = value.value if ok and value.value in levels else 0
+            if level != last:
+                if level:
+                    observed.append(levels[level])
+                try:
+                    pending = path.with_suffix(".tmp")
+                    pending.write_text(str(level))
+                    pending.replace(path)
+                    last = level
+                except OSError:
+                    pass
+            ready.set()
+            stop.wait(2)
+
+    worker = threading.Thread(target=watch, daemon=True)
+    worker.start()
+    try:
+        ready.wait(1)
+        yield observed
+    finally:
+        stop.set()
+        worker.join()
+        env.pop("LARP_MACOS_PRESSURE_FILE", None)
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+
+def save(log, home, pressure=()):
     with log.open(errors="replace") as lines:
         result = summary(lines)
     if result:
+        result["pressure"] = next((v for v in ("critical", "warning", "normal") if v in pressure), None)
         path = Path(home)/"last-session.json"
         pending = path.with_suffix(".tmp")
         pending.write_text(json.dumps(result, allow_nan=False))

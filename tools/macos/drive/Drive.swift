@@ -8,7 +8,9 @@ let checkout = hub.appendingPathComponent("vodka-macos-rolo")
 let root = files.fileExists(atPath:checkout.appendingPathComponent("start-macos.sh").path)
     ? checkout : home.appendingPathComponent("Documents/GitHub/personal/vodka-macos-rolo")
 let rollback = hub.appendingPathComponent("builds/vodka/750ac18a/vodka.exe")
-let profile = home.appendingPathComponent(".cache/vodka-macos/profiles/crossarch-ultra")
+let profiles = home.appendingPathComponent(".cache/vodka-macos/profiles")
+let studio = files.fileExists(atPath:profiles.appendingPathComponent("m5-play/launcher.json").path)
+let profile = profiles.appendingPathComponent(studio ? "m5-play" : "crossarch-ultra")
 let playHome = profile.appendingPathComponent("translator-comparison/.play/crossarch")
 let wine16 = root.appendingPathComponent("target/macos/wine16/MetalSharp-Wine.app")
 let wine17 = root.appendingPathComponent("target/macos/wine17/MetalSharp-Wine.app")
@@ -211,6 +213,7 @@ func gameRunning() throws -> Bool {
 }
 
 struct DriveReport: Decodable {
+    var pressure: String? = nil
     let fps: Double
     let low, cache, available, timely: Double?
     let peak: Double
@@ -282,12 +285,18 @@ struct DriveReport: Decodable {
         if !preview, let data = UserDefaults.standard.data(forKey:"playOptions"),
            let saved = try? JSONDecoder().decode(PlayOptions.self,from:data) {
             options = saved
-        } else { options = PlayOptions() }
+        } else {
+            options = studio ? PlayOptions(hud:.mini,logging:true,preload:true) : PlayOptions()
+        }
         if !preview, let data = UserDefaults.standard.data(forKey: "drive"),
            let saved = try? JSONDecoder().decode(Configuration.self, from: data),
            Configuration.outputs.contains(saved.output), Configuration.modes.contains(saved.diagnostics) {
             config = saved
-        } else { config = Configuration(preview ? 24 : 8) }
+        } else {
+            var initial = Configuration(preview || studio ? 24 : 8)
+            if studio { initial.fps = 60 }
+            config = initial
+        }
     }
     func run(_ action: String, meshPrune: Bool = false) {
         guard !busy else { return }

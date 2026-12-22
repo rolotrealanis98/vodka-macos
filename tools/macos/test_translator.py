@@ -13,6 +13,17 @@ import translator as t
 
 
 class Comparison(unittest.TestCase):
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "Darwin pressure bridge")
+    def test_pressure_bridge_reads_host_and_cleans_up(self):
+        env = {}
+        with t.session_report.monitor(env, self.root, True) as observed:
+            signal = self.root/f"host-pressure-{os.getpid()}"
+            self.assertIn(signal.read_text(), ("1", "2", "4"))
+            self.assertTrue(observed)
+            self.assertIn("LARP_MACOS_PRESSURE_FILE", env)
+        self.assertFalse(signal.exists())
+        self.assertFalse(env)
+
     def test_summary_uses_real_frames_and_slowest_intervals_across_samples(self):
         session = t.session_report.summary([
             "shader replacements: folder read usable=109 refused=0",

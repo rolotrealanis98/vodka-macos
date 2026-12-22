@@ -243,7 +243,7 @@ struct Launcher: View {
                     Text(String(format:"Texture reuse %.1f%%   ·   %.2f GiB peak",cache,r.peak))
                 }
                 if let available = r.available {
-                    Text(String(format:"Lowest available RAM %.1f GiB",available/1024))
+                    Text(String(format:"Minimum free %.1f GiB",available/1024) + (r.pressure.map { "   ·   Peak pressure: \($0)" } ?? ""))
                 }
                 Text("Shaders loaded per layout: " + (r.shaders.isEmpty ? "Unknown" : r.shaders.map(String.init).joined(separator:" / ")))
             }.monospacedDigit()

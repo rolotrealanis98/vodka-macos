@@ -622,12 +622,13 @@ def main(argv=None):
             print("Mesh pruning enabled for this launch only.", flush=True)
         if time_next:
             timing_request.unlink()
-        subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
-                        "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
-                       stderr=subprocess.STDOUT, check=True)
+        with session_report.monitor(env, home, strict_pack and args.streaming) as pressure:
+            subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
+                            "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
+                           stderr=subprocess.STDOUT, check=True)
     if args.play and not args.no_play_log:
         try:
-            session_report.save(log, HOME)
+            session_report.save(log, HOME, pressure)
         except (OSError, ValueError) as exc:
             print(f"Could not summarize session: {exc}", file=sys.stderr)
 

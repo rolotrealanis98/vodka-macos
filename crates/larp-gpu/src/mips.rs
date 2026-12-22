@@ -2540,7 +2540,11 @@ impl Store {
             // do not evict a full cache in one frame or oscillate at the floor.
             if self.sampled.is_none_or(|t| t.elapsed().as_secs() >= 1) {
                 self.sampled = Some(std::time::Instant::now());
-                if let Some(available) = crate::host::available_physical_ram() {
+                let available = match darwin_pressure() {
+                    2 | 4 => Some(0),
+                    _ => crate::host::available_physical_ram(),
+                };
+                if let Some(available) = available {
                     self.pressure_cap = pressure_cap(self.pressure_cap, self.kept_bytes, available, self.limit);
                 }
             }
@@ -2610,6 +2614,24 @@ impl Store {
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
         Some(s.bytes)
     }
+}
+
+// Never access the Wine filesystem under the texture store lock.
+fn darwin_pressure() -> usize {
+    static START: OnceLock<()> = OnceLock::new();
+    static LEVEL: AtomicUsize = AtomicUsize::new(0);
+    START.get_or_init(|| {
+        if let Some(path) = std::env::var_os("LARP_MACOS_PRESSURE_FILE") {
+            let _ = std::thread::Builder::new().name("larp-host-pressure".into()).spawn(move || {
+                loop {
+                    let level = std::fs::read_to_string(&path).ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    LEVEL.store(level, Relaxed);
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            });
+        }
+    });
+    LEVEL.load(Relaxed)
 }
 
 fn pressure_cap(old: Option<u64>, used: u64, available: u64, ceiling: u64) -> Option<u64> {
