@@ -616,6 +616,11 @@ impl Pending {
                 &KEPT_FOR_DRAWS
             };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
+            if keep_preload && exact_draws().contains_key(self.key()) {
+                tracing::info!(key = %self.key(), success = made.is_some(),
+                    before_request = self.asked.load(Ordering::Relaxed) == u64::MAX,
+                    "pipelines: exact stalled draw compiled");
+            }
             let _ = self.made.set(made);
             // Full fence before reading `DONE_WAITERS` in `notify_done` so a waiter
             // that increments `DONE_WAITERS` before re-checking `self.made.get()`
@@ -1610,6 +1615,24 @@ fn prior_draws() -> &'static HashSet<String> {
     DRAWN.get_or_init(super::created::drawn)
 }
 
+// This list only reorders already admitted drawn work. It cannot create a
+// PSO, bypass residency limits or displace a live request or compute job.
+fn exact_draws() -> &'static HashMap<String, usize> {
+    static RANK: OnceLock<HashMap<String, usize>> = OnceLock::new();
+    RANK.get_or_init(|| {
+        let mut ranks = HashMap::new();
+        if let Ok(keys) = std::env::var("LARP_MACOS_EXACT_DRAWS") {
+            for (rank, key) in keys.split(',').take(64).enumerate() {
+                if key.len() == 32 && prior_draws().contains(key) {
+                    ranks.entry(key.to_owned()).or_insert(rank);
+                }
+            }
+            tracing::info!(accepted = ranks.len(), "pipelines: exact stalled draw priority");
+        }
+        ranks
+    })
+}
+
 pub(crate) mod adaptive;
 fn prior_quads() -> &'static HashSet<String> {
     static QUADS: OnceLock<HashSet<String>> = OnceLock::new();
@@ -1741,6 +1764,8 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     let lazy = lazy_pipelines();
     let plan = predictions();
     START.call_once(|| {
+        // Resolve optional history before any queue lock is acquired.
+        exact_draws();
         let replay_drawn = lazy
             && std::env::var_os("LARP_LAZY_DRAWN_REPLAY").is_some_and(|v| v == "1")
             && preload_floor_for(preload_no_depth_mode(), TIER_DRAWN).is_some()
@@ -2622,7 +2647,17 @@ impl Queue {
             self.compute_queued.push_back(p.clone());
         } else {
             match p.preload_tier() {
-                TIER_DRAWN => self.preload_drawn.push_back(p.clone()),
+                TIER_DRAWN => {
+                    let ranks = exact_draws();
+                    if let Some(rank) = ranks.get(p.key()) {
+                        let at = self.preload_drawn.partition_point(|other| {
+                            ranks.get(other.key()).is_some_and(|other_rank| other_rank <= rank)
+                        });
+                        self.preload_drawn.insert(at, p.clone());
+                    } else {
+                        self.preload_drawn.push_back(p.clone());
+                    }
+                }
                 TIER_NO_DEPTH_SHADOW => self.preload_shadows.push_back(p.clone()),
                 TIER_NO_DEPTH_OTHER | TIER_PREDICTED => self.preload_other.push_back(p.clone()),
                 _ => self.queued.push_back(p.clone()),
@@ -3300,6 +3335,8 @@ pub(super) fn sync_worker_priority(bulk: bool, current_bulk: &mut Option<bool>) 
 /// causes multi-second priority-inversion stalls whenever `larp-list-*` waits
 /// synchronously inside `CreateGraphicsPipelineState`.
 fn sync_driver_compiler_priority(bulk: bool) {
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    let _ = bulk;
     static ENABLED: OnceLock<bool> = OnceLock::new();
     if !*ENABLED.get_or_init(|| {
         std::env::var("LARP_THROTTLE_NV_COMPILER")

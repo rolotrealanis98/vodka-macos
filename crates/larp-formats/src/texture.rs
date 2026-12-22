@@ -860,6 +860,12 @@ impl Layout {
             for z in 0..depth {
                 let (s, _) = self.split(first + z);
                 let base = u64::from(s) * self.slice_size + m.offset;
+                // A packed slice is one native copy. Never copy the padding
+                // between rows or slices; it can belong to another upload.
+                if m.pitch == m.width && row_pitch == bytes {
+                    copy_run::<DETILE>(src, dst, base as usize, z as usize * depth_pitch, slice_len);
+                    continue;
+                }
                 for y in 0..m.height {
                     let linear_row = z as usize * depth_pitch + y as usize * row_pitch;
                     let tiled_row = (base + u64::from(y) * u64::from(m.pitch) * n as u64) as usize;
@@ -1546,6 +1552,24 @@ impl Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_linear_slices_do_not_touch_depth_padding() {
+        let layout = Layout::new(&Desc {
+            dimension: Dimension::Tex3d, depth: 2, width: 256, height: 8,
+            mips: 1, element_bytes: 4, block: 1, samples: 1, swizzle: Swizzle::LINEAR,
+        }).unwrap();
+        let bytes = 1024 * 8;
+        let pitch = bytes + 23;
+        let data: Vec<u8> = (0..pitch + bytes).map(|i| i as u8).collect();
+        let mut tiled = vec![0xa5; layout.size as usize];
+        let mut out = vec![0xcd; data.len()];
+        layout.tile(&mut tiled, 0, 0, &data, 1024, pitch).unwrap();
+        layout.detile(&tiled, 0, 0, &mut out, 1024, pitch).unwrap();
+        assert_eq!(out[..bytes], data[..bytes]);
+        assert_eq!(out[bytes..pitch], [0xcd; 23]);
+        assert_eq!(out[pitch..], data[pitch..]);
+    }
 
     #[test]
     fn volume_depth_pitch_must_cover_the_last_active_row() {

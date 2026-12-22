@@ -28,6 +28,7 @@ RENDER_SCALES = {
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
 KERNELS = ROOT / "target/macos/arm64ec/vodka_arm64ec.dll"
+NATIVE_HOST = ROOT / "target/arm64ec-pc-windows-msvc" / PROFILE / "vodka.exe"
 CROSS = "crossarch"
 DLL = "libcrossarchitecture.dll"
 SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
@@ -259,10 +260,16 @@ def main(argv=None):
                       help="play with your regular save, sound and controller in a private Wine prefix")
     parser.add_argument("--arm64ec", action="store_true",
                         help="use native batch operations in an isolated CrossArch profile")
+    parser.add_argument("--native-host", action="store_true",
+                        help="test the ARM64EC executable in an isolated CrossArch comparison")
     parser.add_argument("--motion", choices=("control", "candidate"),
                         help="hidden CrossArch route on a copied --run save; control disables band and layout reuse")
     args = parser.parse_args(argv)
     binary_path = BINARY
+    if args.native_host:
+        if args.translator != CROSS or args.arm64ec or not (args.run or args.prepare_only):
+            parser.error("--native-host needs CrossArch --run or --prepare-only without the helper DLL")
+        binary_path = NATIVE_HOST
     if args.verified_renderer:
         if not args.play or args.translator != CROSS or args.arm64ec:
             parser.error("Verified rollback requires CrossArch play")
@@ -281,6 +288,8 @@ def main(argv=None):
         if not KERNELS.is_file():
             raise ValueError("Build the ARM64EC DLL with tools/macos/arm64ec/build.sh first.")
     variant = "crossarch-ec" if args.arm64ec else args.translator
+    if args.native_host:
+        variant = "crossarch-native"
     if args.motion:
         variant += "-" + args.motion
     if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
@@ -446,6 +455,15 @@ def main(argv=None):
             raise ValueError("Run ./start-macos.sh --setup first to build the shared macdev binary.")
         # Older builds trust VirtualApple alone and can mislabel CrossArch.
         with binary_path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+            if args.native_host:
+                pe = int.from_bytes(binary[60:64], "little")
+                # LLD's hybrid image uses AMD64 in the on-disk PE header.
+                # Only the EC host compiles the architecture marker below.
+                if (binary[:2] != b"MZ" or binary[pe:pe+4] != b"PE\0\0"
+                        or binary[pe+4:pe+6] not in (b"\x64\x86", b"\x41\xa6")
+                        or binary.find(b"ARM64EC host executable") < 0):
+                    raise ValueError("Expected the ARM64EC VODKA host, not an x64 or helper build.")
+            exact_preload = binary.find(b"LARP_MACOS_EXACT_DRAWS") >= 0
             strict_pack = binary.find(b"LARP_MACOS_EXPECT_SHADERS") >= 0
             if args.benchmark_profile and binary.find(b"LARP_MACOS_ROUTE") < 0:
                 raise ValueError("Rebuild for benchmark profile support.")
@@ -506,7 +524,7 @@ def main(argv=None):
     env = settings(home, args.translator, setup.runtime(wine, lib, home=home), lib)
     env.update(overrides)
     if args.motion:
-        bench = HOME/"motion16"
+        bench = HOME/("motion16-native" if args.native_host else "motion16")
         (bench/cache).mkdir(parents=True, exist_ok=True)
         env.update(LARP_MACOS_MOTION=args.motion, WINEPREFIX=str(bench/"prefix"),
                    LARP_TEST_WINEPREFIX=str(bench/"prefix"),
@@ -572,6 +590,15 @@ def main(argv=None):
             subprocess.run(["sh", "tools/macos/vodka.sh", "prewarm", str(game.parent)],
                            env=env.copy(), cwd=ROOT, check=True)
             env["LARP_LAZY_PIPELINES"] = "0"
+            if arm and exact_preload and not args.verified_renderer:
+                try:
+                    logs = sorted(home.glob("play-*.log"), reverse=True)[:8]
+                    keys = session_report.stalled_draws(logs, home/"cache"/f"d3dmetal-{version}"/"pipelines")
+                    if keys:
+                        env["LARP_MACOS_EXACT_DRAWS"] = ",".join(keys)
+                        print(f"Prioritizing {len(keys)} previously stalled draws during full preload.", flush=True)
+                except OSError as exc:
+                    print(f"Skipping optional draw priority: {exc}", file=sys.stderr)
             print("Shader preparation finished. Starting with full pipeline preloading.", flush=True)
         else:
             env["LARP_MACOS_OVERLAP_PREWARM"] = "extended"

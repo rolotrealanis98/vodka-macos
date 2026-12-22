@@ -13,6 +13,23 @@ import translator as t
 
 
 class Comparison(unittest.TestCase):
+    def test_full_preload_orders_only_drawn_depth_keys_by_maximum_wait(self):
+        a, b, c, d = [ch * 32 for ch in "abcd"]
+        (self.root/"drawn-pipelines.txt").write_text(f"{a}\n{b}\n{c}\n")
+        log = self.root/"play.log"
+        log.write_text("".join(
+            f'pipeline: stall on draw/dispatch ms={ms} kind="{kind}" rts={rts} key={key}\n'
+            for key, ms, kind, rts in [(a, 70, "graphics_depth", 1), (b, 90, "graphics_depth", 6),
+                                       (a, 71, "graphics_depth", 1), (c, 404, "compute", 0),
+                                       (d, 600, "graphics_depth", 1)]))
+        self.assertEqual(list(t.session_report.stalled_draws([log], self.root).items()), [(b, 90), (a, 71)])
+
+    def test_native_host_rejects_live_play_and_mixed_dll_modes(self):
+        for args in (["crossarch", "--play"], ["rosetta", "--run", "test"],
+                     ["crossarch", "--run", "test", "--arm64ec"]):
+            with self.assertRaises(SystemExit):
+                t.main([*args, "--native-host"])
+
     @unittest.skipUnless(os.uname().sysname == "Darwin", "Darwin pressure bridge")
     def test_pressure_bridge_reads_host_and_cleans_up(self):
         env = {}

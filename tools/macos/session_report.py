@@ -11,6 +11,29 @@ import re
 from rates import plain_line
 
 
+def stalled_draws(logs, pipelines):
+    """Maximum single wait per previously drawn key, including multi-target and quad draws."""
+    drawn = pipelines/"drawn-pipelines.txt"
+    if not drawn.is_file():
+        return {}
+    known = set(drawn.read_text(errors="replace").splitlines())
+    waits = {}
+    for log in logs:
+        if log.is_symlink() or not log.is_file():
+            continue
+        with log.open(errors="replace") as lines:
+            for line in lines:
+                if "pipeline: stall on draw/dispatch" not in line:
+                    continue
+                fields = dict(re.findall(r'\b(\w+)="?([\w.-]+)', plain_line(line)))
+                key, ms = fields.get("key", ""), fields.get("ms", "")
+                if (fields.get("kind") == "graphics_depth" and key in known
+                        and re.fullmatch("[0-9a-f]{32}", key) and re.fullmatch("[0-9]{2,9}", ms)
+                        and int(ms) >= 50):
+                    waits[key] = max(waits.get(key, 0), int(ms))
+    return {key: waits[key] for key in sorted(waits, key=lambda k: (-waits[k], k))[:64]}
+
+
 def shader_count(directory):
     def inventory(folder):
         return {p.name for p in folder.glob("*.dxil") if p.is_file() and p.stat().st_size > 0}
