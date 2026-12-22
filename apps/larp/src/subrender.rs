@@ -183,6 +183,7 @@ static TRACK: [Shard<usize, &'static TrackCells>; SHARDS] = [const { Shard::EMPT
 
 /// Where record `entry` keeps pointer `kind` (0, 1) of queue slot `slot`
 /// (5 to 7).
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_track_cell"))]
 extern "C" fn track_cell(entry: usize, slot: usize, kind: usize) -> *const AtomicU64 {
     let at = ((slot - BUILT) * 2 + kind).min(5);
     let cells = TRACK_CACHE.with(|cache| {
@@ -223,6 +224,7 @@ static SHADOW_VIEWS: [Shard<ViewKey, usize>; SHARDS] = [const { Shard::EMPTY }; 
 /// (they have one descriptor), and a use begins and ends within one call
 /// on one thread: an added thread's is a copy of the first thread's, taken
 /// again at every use so that it follows the title's making the views anew.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_shadow_view"))]
 extern "C" fn shadow_view(row: usize, scaled: usize, index: usize) -> usize {
     let key = (row, scaled >> 4, index);
     let view = VIEW_CACHE.with(|cache| {
@@ -1201,24 +1203,8 @@ mod tests {
     // was replaced by a `jmp` to the split stub (`SiteHook::Jump`): the stub
     // must make the call itself, with the arguments and stack of the call
     // site, and come back to the instruction after it with the result.
-    std::arch::global_asm!(
-        "
-        .globl larp_test_site_5120
-    larp_test_site_5120:
-        push rbx
-        sub rsp, 0x20
-        mov rbx, rsp
-        jmp larp_light_at_5120
-        .globl larp_test_resume_5120
-    larp_test_resume_5120:
-        cmp rbx, rsp
-        jne 2f
-        add rsp, 0x20
-        pop rbx
-        ret
-    2:
-        ud2
-        "
+    #[cfg(not(target_arch = "arm64ec"))]
+    std::arch::global_asm!(include_str!("test_5120_x64.s")
     );
 
     unsafe extern "C" {
@@ -1241,35 +1227,8 @@ mod tests {
         }
     }
 
-    std::arch::global_asm!(
-        "
-        .globl larp_test_site_3f
-    larp_test_site_3f:
-        push rbx
-        push rdi
-        push rbp
-        push r12
-        sub rsp, 0x28
-        mov rbp, rsp
-        mov rbx, r8
-        mov rdi, r9
-        mov r12, r9
-        jmp larp_light_at_3f
-        .globl larp_test_resume_3f
-    larp_test_resume_3f:
-        cmp rbp, rsp
-        jne 2f
-        cmp rdi, r12
-        jne 2f
-        add rsp, 0x28
-        pop r12
-        pop rbp
-        pop rdi
-        pop rbx
-        ret
-    2:
-        ud2
-        "
+    #[cfg(not(target_arch = "arm64ec"))]
+    std::arch::global_asm!(include_str!("test_3f_x64.s")
     );
 
     unsafe extern "C" {
@@ -1291,21 +1250,8 @@ mod tests {
         }
     }
 
-    std::arch::global_asm!(
-        "
-        .globl larp_test_site_vp
-    larp_test_site_vp:
-        push rbx
-        sub rsp, 0xa0
-        mov rbx, rdx
-        mov [rsp + 0x98], rcx
-        call larp_light_vp
-        mov rdx, [rsp + 0x98]
-        mov [rbx], rdx
-        add rsp, 0xa0
-        pop rbx
-        ret
-        "
+    #[cfg(not(target_arch = "arm64ec"))]
+    std::arch::global_asm!(include_str!("test_vp_x64.s")
     );
 
     unsafe extern "C" {
@@ -1617,68 +1563,8 @@ mod tests {
 
     // Simulates `0x16f1f8d` (checking alignment, ZF from `cmp byte [P78_BASE + 0x0840D8B2], 1`,
     // and every live-in stack slot) and returns via the exact `0x16f2a99..0x16f2b09` epilog.
-    std::arch::global_asm!(
-        "
-        .globl larp_test_p78_target
-    larp_test_p78_target:
-        sete al
-        movzx eax, al
-        test rsp, 15
-        jnz 2f
-        mov r11, qword ptr [rip + {obs_ptr}]
-        mov [r11 + 0x00], rax
-        mov rcx, [rsp + 0xf0]
-        mov [r11 + 0x08], rcx
-        mov rcx, [rsp + 0x2e8]
-        mov [r11 + 0x10], rcx
-        mov ecx, [rsp + 0x2e4]
-        mov [r11 + 0x18], rcx
-        mov rcx, [rsp + 0x1d8]
-        mov [r11 + 0x20], rcx
-        mov ecx, [rsp + 0x1d4]
-        mov [r11 + 0x28], rcx
-        mov rcx, [rsp + 0x0c0]
-        mov [r11 + 0x30], rcx
-        mov ecx, [rsp + 0x0bc]
-        mov [r11 + 0x38], rcx
-        mov rcx, [rsp + 0x478]
-        mov [r11 + 0x40], rcx
-        mov ecx, [rsp + 0x474]
-        mov [r11 + 0x48], rcx
-        # Clobber callee-saved GPRs to prove the 0x828 epilog restores them all.
-        xor rbx, rbx
-        xor rbp, rbp
-        xor rdi, rdi
-        xor rsi, rsi
-        xor r12, r12
-        xor r13, r13
-        xor r14, r14
-        xor r15, r15
-        # Exact retail 0x16f2a99..0x16f2b09 epilog.
-        movaps xmm6, [rsp + 0x780]
-        movaps xmm7, [rsp + 0x790]
-        movaps xmm8, [rsp + 0x7a0]
-        movaps xmm9, [rsp + 0x7b0]
-        movaps xmm10, [rsp + 0x7c0]
-        movaps xmm11, [rsp + 0x7d0]
-        movaps xmm12, [rsp + 0x7e0]
-        movaps xmm13, [rsp + 0x7f0]
-        movaps xmm14, [rsp + 0x800]
-        movaps xmm15, [rsp + 0x810]
-        add rsp, 0x828
-        pop rbx
-        pop rbp
-        pop rdi
-        pop rsi
-        pop r12
-        pop r13
-        pop r14
-        pop r15
-        vzeroupper
-        ret
-    2:
-        ud2
-        ",
+    #[cfg(not(target_arch = "arm64ec"))]
+    std::arch::global_asm!(include_str!("test_p78_x64.s"),
         obs_ptr = sym P78_TEST_OBS_PTR,
     );
 
@@ -1718,33 +1604,8 @@ mod tests {
         }
     }
 
-    std::arch::global_asm!(
-        "
-        .globl larp_test_site_225c
-    larp_test_site_225c:
-        push rbx
-        sub rsp, 0x20
-        mov rbx, rsp
-        jmp larp_p78_at_225c
-        .globl larp_test_resume_2261
-    larp_test_resume_2261:
-        cmp rbx, rsp
-        jne 2f
-        mov eax, 100
-        add rsp, 0x20
-        pop rbx
-        ret
-        .globl larp_test_epilog_225c
-    larp_test_epilog_225c:
-        cmp rbx, rsp
-        jne 2f
-        mov eax, 200
-        add rsp, 0x20
-        pop rbx
-        ret
-    2:
-        ud2
-        "
+    #[cfg(not(target_arch = "arm64ec"))]
+    std::arch::global_asm!(include_str!("test_225c_x64.s")
     );
 
     unsafe extern "C" {
@@ -1828,226 +1689,8 @@ unsafe extern "C" {
 // the slot and the kind on the stack, returns the cell in rax and keeps
 // every other register and the flags; the two that clear keep the flags
 // themselves, the others stand before a `test` or a `cmp`.
-std::arch::global_asm!(
-    "
-    .globl larp_track_cell
-larp_track_cell:
-    pushfq
-    push rbp
-    mov rbp, rsp
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    push r11
-    lea rsp, [rsp - 0x80]
-    and rsp, -16
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    movups [rsp + 0x60], xmm4
-    movups [rsp + 0x70], xmm5
-    mov rcx, [rbp + 40]
-    mov rdx, [rbp + 32]
-    mov r8, [rbp + 24]
-    call {cell}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    movups xmm4, [rsp + 0x60]
-    movups xmm5, [rsp + 0x70]
-    lea rsp, [rbp - 48]
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    pop rbp
-    popfq
-    ret
-
-    .globl larp_shadow_view
-larp_shadow_view:
-    pushfq
-    push rbp
-    mov rbp, rsp
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    push r11
-    lea rsp, [rsp - 0x80]
-    and rsp, -16
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    movups [rsp + 0x60], xmm4
-    movups [rsp + 0x70], xmm5
-    mov rcx, [rbp + 40]
-    mov rdx, [rbp + 32]
-    mov r8, [rbp + 24]
-    call {view}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    movups xmm4, [rsp + 0x60]
-    movups xmm5, [rsp + 0x70]
-    lea rsp, [rbp - 48]
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    pop rbp
-    popfq
-    ret
-
-    .globl larp_shadow_view_r12
-larp_shadow_view_r12:
-    pushfq
-    cmp eax, 80
-    jae 1f
-    mov rax, [rax + rdx]
-    mov r12, [rax + rcx*8]
-    popfq
-    ret
-1:  push rdx
-    push rax
-    push rcx
-    call larp_shadow_view
-    lea rsp, [rsp + 24]
-    mov r12, rax
-    popfq
-    ret
-
-    .globl larp_shadow_view_r15
-larp_shadow_view_r15:
-    pushfq
-    cmp eax, 80
-    jae 1f
-    mov rax, [rax + rdx]
-    mov r15, [rax + rcx*8]
-    popfq
-    ret
-1:  push rdx
-    push rax
-    push rcx
-    call larp_shadow_view
-    lea rsp, [rsp + 24]
-    mov r15, rax
-    popfq
-    ret
-
-    .globl larp_track_load_first
-larp_track_load_first:
-    cmp edi, 5
-    jae 1f
-    mov r12, [r13 + rdi*8]
-    ret
-1:  push rax
-    push r13
-    push rdi
-    push 0
-    call larp_track_cell
-    lea rsp, [rsp + 24]
-    mov r12, [rax]
-    pop rax
-    ret
-
-    .globl larp_track_store_first
-larp_track_store_first:
-    cmp edi, 5
-    jae 1f
-    mov [r13 + rdi*8], r12
-    ret
-1:  push rax
-    push r13
-    push rdi
-    push 0
-    call larp_track_cell
-    lea rsp, [rsp + 24]
-    mov [rax], r12
-    pop rax
-    ret
-
-    .globl larp_track_clear_second
-larp_track_clear_second:
-    pushfq
-    cmp edi, 5
-    jae 1f
-    mov qword ptr [r13 + rdi*8 + 0x28], 0
-    popfq
-    ret
-1:  push rax
-    push r13
-    push rdi
-    push 1
-    call larp_track_cell
-    lea rsp, [rsp + 24]
-    mov qword ptr [rax], 0
-    pop rax
-    popfq
-    ret
-
-    .globl larp_track_load_second
-larp_track_load_second:
-    cmp r12d, 5
-    jae 1f
-    mov rbx, [r14 + r12*8 + 0x28]
-    ret
-1:  push rax
-    push r14
-    push r12
-    push 1
-    call larp_track_cell
-    lea rsp, [rsp + 24]
-    mov rbx, [rax]
-    pop rax
-    ret
-
-    .globl larp_track_store_second
-larp_track_store_second:
-    cmp r12d, 5
-    jae 1f
-    mov [r14 + r12*8 + 0x28], rbx
-    ret
-1:  push rax
-    push r14
-    push r12
-    push 1
-    call larp_track_cell
-    lea rsp, [rsp + 24]
-    mov [rax], rbx
-    pop rax
-    ret
-
-    .globl larp_track_clear_first
-larp_track_clear_first:
-    pushfq
-    cmp r12d, 5
-    jae 1f
-    mov qword ptr [r14 + r12*8], 0
-    popfq
-    ret
-1:  push rax
-    push r14
-    push r12
-    push 0
-    call larp_track_cell
-    lea rsp, [rsp + 24]
-    mov qword ptr [rax], 0
-    pop rax
-    popfq
-    ret
-    ",
+#[cfg(not(target_arch = "arm64ec"))]
+std::arch::global_asm!(include_str!("track_x64.s"),
     cell = sym track_cell,
     view = sym shadow_view,
 );
@@ -3883,9 +3526,8 @@ fn light_prof_now_us() -> u64 {
 #[inline]
 unsafe fn read_tls_base() -> usize {
     let idx = TITLE_TLS_INDEX.load(Ordering::Relaxed);
-    let table: *const usize;
+    let table = larp_core::host::thread_tls_array() as *const usize;
     unsafe {
-        std::arch::asm!("mov {}, gs:[0x58]", out(reg) table, options(nostack, readonly, preserves_flags));
         *table.add(idx)
     }
 }
@@ -4629,6 +4271,7 @@ unsafe impl Sync for LightViewport {}
 static LIGHT_VIEWPORTS: [LightViewport; 4] =
     [const { LightViewport(UnsafeCell::new([0; LIGHT_VIEWPORT_SIZE])) }; 4];
 
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_light_vp"))]
 extern "C" fn on_light_vp(original: usize) -> usize {
     let role = TLS_LIGHT_ROLE.with(Cell::get);
     if original == 0 || !(1..=4).contains(&role) {
@@ -4679,6 +4322,7 @@ unsafe fn clear_p11_rt_active_flag(gctx: usize) {
 /// Part B (`role == 2`), or Part C (`role == 3`), binds the pure per-thread
 /// `gctx` deferred lighting globals (zero draws), writes the exact `rdi`
 /// value the target block expects to `out_rdi`, and returns the target jump address.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_light_at_3f"))]
 extern "C" fn on_light_at_3f(this_ptr: usize, out_rdi: *mut usize) -> usize {
     let role = TLS_LIGHT_ROLE.with(Cell::get);
     if role != 2 && role != 3 && role != 4 {
@@ -4738,6 +4382,7 @@ extern "C" fn on_light_at_3f(this_ptr: usize, out_rdi: *mut usize) -> usize {
 /// Called by `larp_light_at_5120` (`0x15b5120: call 0x50ccb70`, right after
 /// depth copy + `UnlockRT(0x4fa7ab0)`, at exact RT-depth=0, crossing=0).
 /// In 4-way split mode, Part A1 (`role == 1`) jumps directly to Epilog.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_light_at_5120"))]
 extern "C" fn on_light_at_5120() -> usize {
     if TLS_LIGHT_TIER.with(Cell::get) != 4 {
         return 0;
@@ -4750,6 +4395,7 @@ extern "C" fn on_light_at_5120() -> usize {
 
 /// Called by `larp_light_at_49` (`0x15b5c66`). For Part A (`role == 1` in 2/3-way)
 /// or Part A2 (`role == 4` in 4-way), signals `PART_A_DONE` and returns Epilog.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_light_at_49"))]
 extern "C" fn on_light_at_49() -> usize {
     let role = TLS_LIGHT_ROLE.with(Cell::get);
     if role != 1 && role != 4 {
@@ -4762,6 +4408,7 @@ extern "C" fn on_light_at_49() -> usize {
 /// Called by `larp_p11_at_58` (`0x1258b62: call 0x369a50`, Marker `0x58`).
 /// For P11 Part B (`role == 2`), binds the per-worker viewport (`0x5003ee0`)
 /// and depth/color global (`0x50cc3c0(0)`), then jumps to `0x12590b2` (`0x6d`).
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_p11_at_58"))]
 extern "C" fn on_p11_at_58(this_ptr: usize) -> usize {
     if TLS_P11_ROLE.with(Cell::get) != 2 {
         return 0;
@@ -4836,6 +4483,7 @@ unsafe fn p11_track_scene_uav(gctx: usize, view: usize, limit: u16, track: Track
 /// Mirror EndRenderTargets for A, then resume at the 0x200f610 call
 /// before the epilog. It flushes the worker batch and clears the viewport
 /// and TLS state (0x12b8, 0x972) even when B runs on another worker.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_p11_at_6d"))]
 extern "C" fn on_p11_at_6d() -> usize {
     if TLS_P11_ROLE.with(Cell::get) == 1 {
         // SAFETY: P11 Part A runs on a subrender worker with live TLS and `gctx`.
@@ -4896,6 +4544,7 @@ extern "system" fn p78_body_entry(flag: u8) {
 /// Called by `larp_p78_after_stage1` at `0x16f085f` (end of Stage 1).
 /// Copies the 4 stack-backed small-vectors into `P78_VECS` and signals
 /// `STAGE1_DONE` so Part B can overlap Stage 3B-First with Part A's Stage 2.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_p78_after_stage1"))]
 extern "C" fn on_p78_after_stage1(frame_rsp: usize) {
     if TLS_P78_ROLE.with(Cell::get) != 1 {
         return;
@@ -4917,6 +4566,7 @@ extern "C" fn on_p78_after_stage1(frame_rsp: usize) {
 /// both the non-empty loop exit and the empty-Stage-2 bypass converge).
 /// Signals `STAGE2_DONE` so Part B can enter Stage 3B-Second (`Rehydrate` +
 /// `Build` BLAS/TLAS) in parallel with Part A's Stage 3A uploads.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_p78_after_stage2"))]
 extern "C" fn on_p78_after_stage2() {
     if TLS_P78_ROLE.with(Cell::get) != 1 {
         return;
@@ -4931,6 +4581,7 @@ extern "C" fn on_p78_after_stage2() {
 /// For Part A (`role == 1`), signals `STAGE3A_DONE` (unblocking Part B's
 /// Stage 4 Swiss-table GC) and redirects Part A straight to `0x16f2261`
 /// (`P78_FREE_VECS_RVA`) so Part A frees its own 4 vectors and returns.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_p78_at_1f86"))]
 extern "C" fn on_p78_at_1f86() -> usize {
     if TLS_P78_ROLE.with(Cell::get) != 1 {
         return 0;
@@ -4981,6 +4632,7 @@ extern "system" fn p78_at_stage4(a: u32, b: u32) -> u64 {
 /// Called by `larp_p78_at_225c` right after `0x140bfaea0` returns.
 /// For Part B (`role == 2`), redirects straight to `P78_EPILOG_RVA` (`0x16f2a99`)
 /// so Part B skips `0x16f2261` (vector frees) and never frees `P78_VECS`'s buffers.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_p78_after_bfaea0"))]
 extern "C" fn on_p78_after_bfaea0() -> usize {
     if TLS_P78_ROLE.with(Cell::get) == 2 {
         return LPT_BASE.load(Ordering::Relaxed) + P78_EPILOG_RVA;
@@ -4994,6 +4646,7 @@ extern "C" fn on_p78_after_bfaea0() -> usize {
 ///   directly to Epilog (`0x15b6d84`).
 /// - Part C (`role == 3`) waits for the configured sync point before calling
 ///   `0x52d22e0` (`LockRT(1)`) and executing `0x4e..0x53`.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "vodka_ec_subrender_on_light_at_63b4"))]
 extern "C" fn on_light_at_63b4() -> usize {
     if TLS_LIGHT_TIER.with(Cell::get) < 3 {
         return 0;
@@ -5170,22 +4823,8 @@ unsafe extern "C" {
 // The viewport stub replaces a call. Its return address shifts the saved
 // viewport from [rsp+0x98] to [rsp+0xa0]. Pass the same copy to the setter
 // and to later reloads. Tail-jump so the original setter returns to the title.
-std::arch::global_asm!(
-    "
-    .globl larp_light_vp
-larp_light_vp:
-    push rcx
-    sub rsp, 0x20
-    call {on_vp}
-    add rsp, 0x20
-    pop rcx
-    test rax, rax
-    jz 1f
-    mov rcx, rax
-    mov [rsp + 0xa0], rax
-1:
-    jmp qword ptr [rip + {set_vp_target}]
-    ",
+#[cfg(not(target_arch = "arm64ec"))]
+std::arch::global_asm!(include_str!("viewport_x64.s"),
     on_vp = sym on_light_vp,
     set_vp_target = sym LIGHT_SET_VP_TARGET,
 );
@@ -5203,182 +4842,8 @@ larp_light_vp:
 //
 // Stack: the title's call site has rsp 16-aligned; four pushes keep it so,
 // and `sub rsp, 0x60` reserves the 32-byte shadow space plus xmm0..xmm3.
-std::arch::global_asm!(
-    "
-    .globl larp_light_at_3f
-larp_light_at_3f:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    sub rsp, 0x70
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    mov rcx, rbx
-    mov [rsp + 0x60], rdi
-    lea rdx, [rsp + 0x60]
-    call {on_3f}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    mov r10, [rsp + 0x60]
-    add rsp, 0x70
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    call qword ptr [rip + {marker_target}]
-    jmp qword ptr [rip + {resume_3f}]
-1:
-    mov rdi, r10
-    jmp rax
-
-    .globl larp_light_at_5120
-larp_light_at_5120:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    sub rsp, 0x60
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    call {on_5120}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    add rsp, 0x60
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    call qword ptr [rip + {target_5120}]
-    jmp qword ptr [rip + {resume_5120}]
-1:
-    jmp rax
-
-    .globl larp_light_at_49
-larp_light_at_49:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    sub rsp, 0x60
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    call {on_49}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    add rsp, 0x60
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    call qword ptr [rip + {marker_target}]
-    jmp qword ptr [rip + {resume_49}]
-1:
-    jmp rax
-
-    .globl larp_light_at_63b4
-larp_light_at_63b4:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    sub rsp, 0x60
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    call {on_63b4}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    add rsp, 0x60
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    call qword ptr [rip + {target_63b4}]
-    jmp qword ptr [rip + {resume_63b4}]
-1:
-    jmp rax
-
-    .globl larp_p11_at_58
-larp_p11_at_58:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    sub rsp, 0x60
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    mov rcx, rdi
-    call {on_p11_58}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    add rsp, 0x60
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    call qword ptr [rip + {marker_target}]
-    jmp qword ptr [rip + {resume_p11_58}]
-1:
-    jmp rax
-
-    .globl larp_p11_at_6d
-larp_p11_at_6d:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    sub rsp, 0x60
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    call {on_p11_6d}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    add rsp, 0x60
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    call qword ptr [rip + {marker_target}]
-    jmp qword ptr [rip + {resume_p11_6d}]
-1:
-    jmp rax
-    ",
+#[cfg(not(target_arch = "arm64ec"))]
+std::arch::global_asm!(include_str!("lighting_x64.s"),
     on_3f = sym on_light_at_3f,
     on_5120 = sym on_light_at_5120,
     on_49 = sym on_light_at_49,
@@ -5416,174 +4881,8 @@ larp_p11_at_6d:
 // `larp_p78_at_225c` is entered via `SiteHook::Jump` over `0x16f225c: call
 // 0xbfaea0`, calls `0xbfaea0` itself, then routes Part B to `0x16f2a99`
 // (epilog, skipping vector frees) and unsplit execution back to `0x16f2261`.
-std::arch::global_asm!(
-    "
-    .globl larp_p78_part_b_run
-larp_p78_part_b_run:
-    push r15
-    push r14
-    push r13
-    push r12
-    push rsi
-    push rdi
-    push rbp
-    push rbx
-    sub rsp, 0x828
-    movaps [rsp + 0x810], xmm15
-    movaps [rsp + 0x800], xmm14
-    movaps [rsp + 0x7f0], xmm13
-    movaps [rsp + 0x7e0], xmm12
-    movaps [rsp + 0x7d0], xmm11
-    movaps [rsp + 0x7c0], xmm10
-    movaps [rsp + 0x7b0], xmm9
-    movaps [rsp + 0x7a0], xmm8
-    movaps [rsp + 0x790], xmm7
-    movaps [rsp + 0x780], xmm6
-    mov [rsp + 0xf0], rcx
-    mov rax, [rdx + 0x00]
-    mov [rsp + 0x2e8], rax
-    mov eax, [rdx + 0x08]
-    mov [rsp + 0x2e4], eax
-    mov rax, [rdx + 0x10]
-    mov [rsp + 0x1d8], rax
-    mov eax, [rdx + 0x18]
-    mov [rsp + 0x1d4], eax
-    mov rax, [rdx + 0x20]
-    mov [rsp + 0x0c0], rax
-    mov eax, [rdx + 0x28]
-    mov [rsp + 0x0bc], eax
-    mov rax, [rdx + 0x30]
-    mov [rsp + 0x478], rax
-    mov eax, [rdx + 0x38]
-    mov [rsp + 0x474], eax
-    vzeroupper
-    mov r10, qword ptr [rip + {p78_base}]
-    cmp byte ptr [r10 + 0x0840D8B2], 1
-    jmp r8
-
-    .globl larp_p78_after_stage1
-larp_p78_after_stage1:
-    push rax
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    push r11
-    sub rsp, 0x88
-    vzeroupper
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    movups [rsp + 0x60], xmm4
-    movups [rsp + 0x70], xmm5
-    lea rcx, [rsp + 0xc0]
-    call {on_after_stage1}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    movups xmm4, [rsp + 0x60]
-    movups xmm5, [rsp + 0x70]
-    add rsp, 0x88
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    pop rax
-    mov rdi, qword ptr [rip + {p78_base}]
-    mov edi, dword ptr [rdi + 0x0840634C]
-    jmp qword ptr [rip + {resume_0865}]
-
-    .globl larp_p78_after_stage2
-larp_p78_after_stage2:
-    push rax
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    push r11
-    sub rsp, 0x88
-    vzeroupper
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    movups [rsp + 0x60], xmm4
-    movups [rsp + 0x70], xmm5
-    call {on_after_stage2}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    movups xmm4, [rsp + 0x60]
-    movups xmm5, [rsp + 0x70]
-    add rsp, 0x88
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    pop rax
-    mov rdi, qword ptr [rip + {p78_base}]
-    mov rdi, qword ptr [rdi + 0x0840DC78]
-    jmp qword ptr [rip + {resume_1d1d}]
-
-    .globl larp_p78_at_1f86
-larp_p78_at_1f86:
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    push r11
-    sub rsp, 0x80
-    vzeroupper
-    movups [rsp + 0x20], xmm0
-    movups [rsp + 0x30], xmm1
-    movups [rsp + 0x40], xmm2
-    movups [rsp + 0x50], xmm3
-    movups [rsp + 0x60], xmm4
-    movups [rsp + 0x70], xmm5
-    call {on_at_1f86}
-    movups xmm0, [rsp + 0x20]
-    movups xmm1, [rsp + 0x30]
-    movups xmm2, [rsp + 0x40]
-    movups xmm3, [rsp + 0x50]
-    movups xmm4, [rsp + 0x60]
-    movups xmm5, [rsp + 0x70]
-    add rsp, 0x80
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    test rax, rax
-    jnz 1f
-    mov rax, qword ptr [rip + {p78_base}]
-    cmp byte ptr [rax + 0x0840D8B2], 1
-    jmp qword ptr [rip + {resume_1f8d}]
-1:
-    jmp rax
-
-    .globl larp_p78_at_225c
-larp_p78_at_225c:
-    call qword ptr [rip + {bfaea0_target}]
-    sub rsp, 0x20
-    call {on_after_bfaea0}
-    add rsp, 0x20
-    test rax, rax
-    jnz 1f
-    jmp qword ptr [rip + {resume_2261}]
-1:
-    jmp rax
-    ",
+#[cfg(not(target_arch = "arm64ec"))]
+std::arch::global_asm!(include_str!("p78_x64.s"),
     p78_base = sym P78_BASE,
     on_after_stage1 = sym on_p78_after_stage1,
     on_after_stage2 = sym on_p78_after_stage2,

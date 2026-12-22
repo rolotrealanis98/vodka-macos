@@ -660,9 +660,7 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
     }
     if code == EXCEPTION_BREAKPOINT && let Some(index) = crate::tls::title_tls_index() {
-        let array: usize;
-        // SAFETY: the thread's TLS array pointer, a plain load.
-        unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
+        let array = larp_core::host::thread_tls_array();
         report_tls(array, index, &mut line);
     }
     if to_file {

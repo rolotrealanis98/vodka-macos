@@ -30,7 +30,13 @@ use std::time::SystemTime;
 #[path = "build_support/shader_output.rs"]
 mod shader_output;
 
+#[path = "build_support/guest_x64.rs"]
+mod guest_x64;
+
 fn main() {
+    if std::env::var("TARGET").as_deref() == Ok("arm64ec-pc-windows-msvc") {
+        guest_x64::link();
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/shader_output.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

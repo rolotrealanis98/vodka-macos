@@ -252,6 +252,8 @@ fn main() -> Result<()> {
     larp_core::logging::init();
     if larp_core::host::on_macos() {
         tracing::info!("host: {}", larp_core::host::describe());
+        #[cfg(target_arch = "arm64ec")]
+        tracing::info!("ARM64EC host executable, x64 guest hooks");
     }
     if let Ok(expected) = std::env::var("VODKA_COMPARE_TRANSLATOR") {
         let observed = if larp_core::host::on_crossarch() {
