@@ -324,7 +324,7 @@ struct DriveReport: Decodable {
             if meshPrune { args.append("--mesh-prune") }
             let p = command(args)
             let quiet = p.arguments?.contains("--no-play-log") == true
-            let canRollBack = action == "--play" && options.verified != true && files.fileExists(atPath:rollback.path)
+            let canRollBack = !hasNativePackage && action == "--play" && options.verified != true && files.fileExists(atPath:rollback.path)
             p.standardOutput = handle
             p.standardError = handle
             p.terminationHandler = { process in

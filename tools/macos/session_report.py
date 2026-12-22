@@ -40,7 +40,14 @@ def shader_count(directory):
     portable = inventory(directory)
     if not portable or portable != inventory(directory/"wide"):
         raise ValueError("Missing or mismatched Mac shader layouts. Rebuild before playing.")
-    return len(portable)
+    # The renderer skips retired hash.stage pairs before loading either layout.
+    # Still check parity of the entire shipped pack above.
+    source = Path(__file__).resolve().parents[2]/"crates/larp-gpu/src/retired_shaders.rs"
+    retired = set(re.findall(r'^\s*"([0-9a-f]{16}\.\w+)",', source.read_text(), re.M))
+    active = sum(Path(name).stem not in retired for name in portable)
+    if not active:
+        raise ValueError("No active Mac shader replacements.")
+    return active
 
 
 def summary(lines):

@@ -99,6 +99,10 @@ class Comparison(unittest.TestCase):
             t.session_report.shader_count(pack)
         (pack/"wide/b.dxil").rename(pack/"wide/a.dxil")
         self.assertEqual(t.session_report.shader_count(pack), 1)
+        for layout in (pack, pack/"wide"):
+            (layout/"6697dff15287e544.compute.dxil").write_bytes(b"retired")
+            (layout/"6697dff15287e544.pixel.dxil").write_bytes(b"active")
+        self.assertEqual(t.session_report.shader_count(pack), 2)
 
     def test_fullscreen_matches_wine_monitor_below_notch(self):
         for display in ((1728, 1117), (1512, 982), (1920, 1200)):
