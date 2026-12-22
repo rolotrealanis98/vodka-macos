@@ -60,7 +60,7 @@ impl Run {
             // Anchor the warm-up to free camera control, not the loading fade.
             if self.consecutive >= 30 && !crate::framewarp::look_locked() {
                 self.world = Some(now);
-                crate::mips::motion_counts();
+                crate::mips::take_reuse_counts();
                 crate::texevents::report_motion();
                 tracing::info!("motion: world detected");
             }
@@ -79,10 +79,11 @@ impl Run {
         let n = self.times.len();
         let total_us: u64 = self.times.iter().copied().map(u64::from).sum();
         let percentile = |p: usize| self.times[(n * p).div_ceil(100) - 1];
-        let [kept_hits, shown_hits, misses, retained, evicted] = crate::mips::motion_counts();
+        let [kept_hits, shown_hits, misses, retained, evicted] = crate::mips::take_reuse_counts();
         tracing::info!(phase, elapsed, frames = n, total_us, draws = self.draws,
             kept_bytes = crate::mips::kept_bytes(), kept_hits, shown_hits, misses, retained, evicted,
             within_60 = self.times.partition_point(|&v| v <= 16_667),
+            within_50 = self.times.partition_point(|&v| v <= 20_000),
             p50_us = percentile(50), p95_us = percentile(95), p99_us = percentile(99),
             over_100ms = self.times.iter().filter(|&&v| v > 100000).count(), "motion: segment");
         self.times.clear();

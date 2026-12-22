@@ -192,7 +192,7 @@ struct Launcher: View {
                 Spacer()
                 Picker("Texture cache",selection:$session.config.textureCacheGB) {
                     Text("Auto").tag(nil as Int?)
-                    ForEach([2,4,8,12,16,24],id:\.self) { Text("\($0) GB").tag(Optional($0)) }
+                    ForEach([2,4,8,12,16,24,32],id:\.self) { Text("\($0) GB").tag(Optional($0)) }
                 }.labelsHidden().pickerStyle(.menu)
             }.help("Maximum memory for reusing textures after they leave view. The game can release them under memory pressure.")
             setting("Narrow destination barriers",$session.config.barrier)

@@ -215,7 +215,7 @@ def main(argv=None):
                         help="CrossArch comparison: omit mesh outputs absent from the pixel signature")
     parser.add_argument("--parallel-render", action="store_true",
                         help="CrossArch Ultra: split RT preparation and prioritize blocked translators")
-    parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8, 12, 16, 24),
+    parser.add_argument("--texture-cache-gb", type=int, choices=(2, 4, 8, 12, 16, 24, 32),
                         help="ceiling in GiB for reusing released textures (default: automatic)")
     parser.add_argument("--compact-hud", action="store_true", help="try the shared SDR HUD pass at 1440p")
     parser.add_argument("--fsr4", choices=setup.FSR4_MODES)

@@ -3899,10 +3899,12 @@ const COUNTS: usize = 55;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 // Independent of the periodic diagnostics drain, including in optimized builds.
-static ROUTE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+// Motion owns the drain at segment boundaries; interactive Mac play uses
+// the one-second rate sample instead. Never drain twice in a motion run.
+static REUSE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
-pub(crate) fn motion_counts() -> [u64; 5] {
-    ROUTE.each_ref().map(|v| v.swap(0, Relaxed))
+pub(crate) fn take_reuse_counts() -> [u64; 5] {
+    REUSE.each_ref().map(|v| v.swap(0, Relaxed))
 }
 
 #[inline]
@@ -3915,8 +3917,8 @@ fn add(i: usize, n: u64) {
         DROPPED => Some(4),
         _ => None,
     };
-    if let Some(slot) = slot && crate::motion::enabled() {
-        ROUTE[slot].fetch_add(n, Relaxed);
+    if let Some(slot) = slot && larp_core::host::on_macos() {
+        REUSE[slot].fetch_add(n, Relaxed);
     }
     #[cfg(feature = "diagnostics")]
     FRAME[i].fetch_add(n, Relaxed);

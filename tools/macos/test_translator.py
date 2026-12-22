@@ -294,7 +294,7 @@ class Comparison(unittest.TestCase):
             self.assertEqual(fg["LARP_FRAME_RATE"], "30")
             self.assertEqual(fg["VODKA_FULLSCREEN_CAPTURE"], "N")
             self.assertNotIn("LARP_KEPT_MIPS_MB", fg)
-            for gb in (2, 4, 8, 12, 16, 24):
+            for gb in (2, 4, 8, 12, 16, 24, 32):
                 with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
                     t.main([*args, "--fullscreen", "--output", "1080p", "--render-mode", "960p",
                             "--real-frames", "--fps", "40", "--line-aa", "--pipeline-cache",
