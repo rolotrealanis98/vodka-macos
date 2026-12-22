@@ -190,12 +190,12 @@ struct Configuration: Codable, Equatable {
     }
 }
 
-func command(_ args: [String]) -> Process {
+func command(_ args: [String], directory: URL = root) -> Process {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-    p.currentDirectoryURL = root
+    p.currentDirectoryURL = directory
     p.arguments = ["-p", #"(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(deny network-inbound (local ip "*:*"))"#,
-                   root.appendingPathComponent("start-macos.sh").path] + args
+                   directory.appendingPathComponent("start-macos.sh").path] + args
     p.environment = ["PATH":"/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                      "HOME":home.path,"USER":NSUserName(),"TMPDIR":NSTemporaryDirectory(),
                      "LANG":"en_US.UTF-8","CARGO_NET_OFFLINE":"true","LARP_MACOS_HOME":profile.path]

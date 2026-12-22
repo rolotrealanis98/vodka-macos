@@ -210,6 +210,7 @@ def main(argv=None):
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
+    parser.add_argument("--validate-options", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--benchmark-profile", choices=("city", "night", "rain", "water"),
                         help="use a matching private snapshot from benchmark-seeds with --motion")
     parser.add_argument("--streaming", action="store_true", help="prepare texture bursts and reuse matching warm pages")
@@ -306,6 +307,10 @@ def main(argv=None):
             parser.error("Choose a pipelines directory containing drawn-pipelines.txt")
     if args.run is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", args.run):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
+    if args.validate_options:
+        if not args.check or args.play or args.run or args.prepare_only:
+            parser.error("--validate-options requires --check")
+        return
     saved = json.loads(setup.CONFIG.read_text()) if setup.CONFIG.exists() else {}
     arm = args.translator == CROSS
     mesh_request = HOME/"mesh-prune-next"

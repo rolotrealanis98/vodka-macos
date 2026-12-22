@@ -320,7 +320,8 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return
         }
-        if args.last == "--verify" {
+        if args.last == "--verify" || args.last == "--verify-options" {
+            let optionsOnly = args.last == "--verify-options"
             let hd = Configuration(19)
             var baseline = Configuration(17)
             baseline.soft = false
@@ -405,7 +406,11 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(config.preset == n)
                 let args = config.arguments("--play")
                 precondition(args.suffix(2) == ["--play","--learn-stalls"])
-                let p = command(config.arguments("--check",options:n == 16 || n >= 19 ? full : PlayOptions()))
+                // Check this checkout's grammar even on a bench with a different installed runtime.
+                let source = URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+                    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                let p = command(config.arguments("--check",options:n == 16 || n >= 19 ? full : PlayOptions())
+                                + (optionsOnly ? ["--validate-options"] : []), directory:optionsOnly ? source : root)
                 try p.run(); p.waitUntilExit()
                 guard p.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
             }
