@@ -7,8 +7,8 @@ cd "$(dirname "$0")/../../.."
 : "${VODKA_ARM64EC_SDK:?Set VODKA_ARM64EC_SDK to the extracted Windows import libraries}"
 profile=${1:-release}
 case "$profile" in
-    dev|macdev|release) ;;
-    *) echo "usage: $0 [dev|macdev|release]" >&2; exit 2 ;;
+    dev|macdev|release|test) ;;
+    *) echo "usage: $0 [dev|macdev|release|test]" >&2; exit 2 ;;
 esac
 
 bin=$VODKA_LLVM_MINGW/bin
@@ -33,4 +33,19 @@ for lib in libc++.a libc++abi.a libunwind.a libuuid.a; do
     args+=(-C "link-arg=$("$CXX_arm64ec_pc_windows_msvc" -print-file-name="$lib")")
 done
 args+=(-C link-arg=legacy_stdio_definitions.lib)
+if [ "$profile" = test ]; then
+    # CPU-only integration: require a private CrossArch prefix, no game data.
+    : "${CARGO_TARGET_ARM64EC_PC_WINDOWS_MSVC_RUNNER:?Set the Wine runner}"
+    : "${WINEPREFIX:?Set a private Wine prefix}"
+    flags=${CARGO_TARGET_ARM64EC_PC_WINDOWS_MSVC_RUSTFLAGS:-}
+    for arg in "${args[@]}"; do
+        flags+="${flags:+ }$arg"
+    done
+    export CARGO_TARGET_ARM64EC_PC_WINDOWS_MSVC_RUSTFLAGS="$flags"
+    cargo test --offline --locked --target arm64ec-pc-windows-msvc --lib \
+        -p larp-loader after_thunk_preserves_nested_arguments_returns_and_cookies -- --test-threads=1
+    cargo test --offline --locked --target arm64ec-pc-windows-msvc --lib \
+        -p larp-deflate -p larp-formats -- --test-threads=2
+    exit
+fi
 cargo rustc --locked --offline --target arm64ec-pc-windows-msvc -p larp --bin vodka --profile "$profile" -- "${args[@]}"

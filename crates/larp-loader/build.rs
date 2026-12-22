@@ -23,5 +23,7 @@ fn main() {
         restore = "vodka_ec_replay_restore",
         end = "vodka_ec_replay_end",
     ));
-    guest::link("vodka_loader_x64", &[&asm]);
+    // A separate archive member, pulled only by the synthetic ABI test.
+    let invoke = ".globl vodka_test_invoke\nvodka_test_invoke:\n    mov r11, rcx\n    jmp rdx";
+    guest::link("vodka_loader_x64", &[&asm, invoke]);
 }

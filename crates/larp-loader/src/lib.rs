@@ -32,6 +32,8 @@ pub mod vehicle_notch;
 mod hooks;
 pub mod prepare;
 mod after;
+#[cfg(test)]
+mod guest_test;
 mod relocate;
 mod replay;
 pub mod resolve;
