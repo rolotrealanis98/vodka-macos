@@ -250,6 +250,17 @@ struct DriveReport: Decodable {
     }
     @Published var busy = false
     @Published var tab = "Graphics"
+    @Published var readiness: Readiness?
+    @Published var reviewing = false
+    func requestPlay(launch: () -> Void) {
+        guard !busy, let readiness else { return }
+        if readiness.warning && !reviewing {
+            reviewing = true
+            return
+        }
+        reviewing = false
+        launch()
+    }
     @Published var saved: [String:Configuration] = {
         guard let data = UserDefaults.standard.data(forKey:"profiles") else { return [:] }
         return (try? JSONDecoder().decode([String:Configuration].self,from:data)) ?? [:]
@@ -286,7 +297,9 @@ struct DriveReport: Decodable {
     }
     @Published var status = ""
     @Published var failed = false
+    let preview: Bool
     init(preview: Bool = false) {
+        self.preview = preview
         report = preview ? DriveReport(fps:38,low:24,cache:82,available:8192,timely:12,peak:13.8,hitches:4,
                                       timeline:[24,28,26,37,25,28,30,27,29,25,26],shaders:[109,109]) : DriveReport.latest()
         if !preview, let data = UserDefaults.standard.data(forKey:"playOptions"),

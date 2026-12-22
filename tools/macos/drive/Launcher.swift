@@ -5,6 +5,9 @@ import Charts
 struct Launcher: View {
     static let tabs = ["Graphics","Session","Metal","Tuning","Stats","Tools"]
     @ObservedObject var session: Session
+    var previewCheck: Readiness? = nil
+    private var check: Readiness? { previewCheck ?? session.readiness }
+    private var showCheck: Bool { (session.reviewing || previewCheck != nil) && check != nil && !session.busy }
     private var config: Configuration { session.config }
     let muted = Color(rgb:0xbfb9ce)
 
@@ -56,10 +59,22 @@ struct Launcher: View {
                         Image(systemName:"chevron.up.chevron.down")
                     }.padding(15).background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).disabled(session.busy)
-                Picker("Settings",selection:$session.tab) {
-                    ForEach(Self.tabs,id:\.self) { Text($0) }
-                }.labelsHidden().pickerStyle(.segmented).controlSize(.large).tint(Color(rgb:0xab4162))
+                if showCheck {
+                    HStack {
+                        Text("Before you play").font(.headline)
+                        Spacer()
+                        Button("Back to settings") { session.reviewing = false }
+                            .buttonStyle(.plain).foregroundStyle(coral).keyboardShortcut(.cancelAction)
+                    }.frame(height:28)
+                } else {
+                    Picker("Settings",selection:$session.tab) {
+                        ForEach(Self.tabs,id:\.self) { Text($0) }
+                    }.labelsHidden().pickerStyle(.segmented).controlSize(.large).tint(Color(rgb:0xab4162))
+                }
                 Group {
+                    if showCheck, let check {
+                        ReadinessView(report:check,muted:muted)
+                    } else {
                     switch session.tab {
                     case "Graphics": graphics
                     case "Session": playOptions
@@ -68,29 +83,62 @@ struct Launcher: View {
                     case "Stats": stats
                     default: tools
                     }
+                    }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 if session.failed {
                     Button { NSWorkspace.shared.open(files.fileExists(atPath:logFile.path) ? logFile : profile) } label: {
                         Label(session.status,systemImage:"exclamationmark.triangle").lineLimit(2)
                     }.buttonStyle(.plain).foregroundStyle(coral)
+                } else if showCheck {
+                    Label("Offline   ·   Hardware RT   ·   \(config.fps) FPS cap",systemImage:"network.slash")
+                        .foregroundStyle(muted)
+                } else if !session.busy, let check {
+                    Button { session.reviewing = true } label: {
+                        HStack {
+                            Label(check.headline,systemImage:check.warning ? "exclamationmark.triangle" : "gauge.with.dots.needle.50percent")
+                                .lineLimit(1).foregroundStyle(check.warning ? coral : muted)
+                            Spacer()
+                            Text("Review usage ›").foregroundStyle(coral)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                } else if !session.busy && !session.preview {
+                    Label("Checking GPU, memory and CPU…",systemImage:"gauge.with.dots.needle.50percent")
+                        .foregroundStyle(muted)
                 } else {
                     Label(session.status.isEmpty ? "Offline   ·   Hardware RT   ·   \(config.fps) FPS cap" : session.status,
                           systemImage:session.status.isEmpty ? "network.slash" : "info.circle")
                         .foregroundStyle(muted)
                 }
-                Button { session.run("--play") } label: {
+                Button {
+                    session.requestPlay { session.run("--play") }
+                } label: {
                     HStack {
                         if session.busy { ProgressView().controlSize(.small) }
                         else { Image(systemName:"play.fill") }
-                        Text(session.busy ? "Session active" : session.options.preload ? "Preload & Play" : "Play")
+                        Text(session.busy ? "Session active" : check?.warning == true
+                             ? (showCheck ? "Play anyway" : "Review before playing")
+                             : session.options.preload ? "Preload & Play" : "Play")
                     }.font(.system(size:19,weight:.bold)).foregroundStyle(ink)
                         .frame(maxWidth:.infinity,minHeight:55)
                         .background(LinearGradient(colors:[Color(rgb:0xffbd85),coral,Color(rgb:0xff82a4)],
                                                    startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(session.busy)
+                }.buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(session.busy || (check == nil && !session.preview))
             }.padding(30).padding(.top,12)
         }.background(Color(rgb:0x191726)).foregroundStyle(.white).tint(coral)
             .environment(\.colorScheme,.dark)
+            .task(id:session.busy) {
+                guard !session.preview else { return }
+                session.readiness = nil
+                guard !session.busy else { return }
+                var last = await Task.detached(priority:.utility) { MacSample.collect() }.value
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for:.seconds(session.readiness == nil ? 1 : 3)) } catch { return }
+                    let next = await Task.detached(priority:.utility) { MacSample.collect() }.value
+                    guard !Task.isCancelled else { return }
+                    session.readiness = Readiness.compare(last,next)
+                    last = next
+                }
+            }
     }
 
     var graphics: some View {
@@ -301,16 +349,60 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let args = CommandLine.arguments
+        if args.last == "--check-load" {
+            let session = Session(preview:true)
+            var launches = 0
+            func play() { session.requestPlay { launches += 1 } }
+            play()
+            precondition(launches == 0)
+            var a = MacSample(time:1,pressure:1,gpu:0)
+            a.processes[10] = .init(name:"Renderer",start:1,ticks:0,bytes:500_000_000,system:false)
+            a.clients[9] = .init(pid:10,nanos:100)
+            var b = a
+            b.time = 2
+            b.clients[9] = .init(pid:10,nanos:500_000_100)
+            session.readiness = Readiness.compare(a,b)
+            play()
+            precondition(session.reviewing && launches == 0)
+            session.reviewing = false
+            play()
+            precondition(session.reviewing && launches == 0)
+            play()
+            precondition(!session.reviewing && launches == 1)
+            b.clients[9] = .init(pid:10,nanos:0)
+            session.readiness = Readiness.compare(a,b)
+            play()
+            precondition(launches == 2 && session.readiness?.rows.first?.gpu == nil)
+            b.pressure = 2
+            precondition(Readiness.compare(a,b).warning)
+            b.pressure = 1
+            b.processes[10] = .init(name:"Renderer",start:1,ticks:0,bytes:6_000_000_000,system:false)
+            precondition(Readiness.compare(a,b).warning)
+            let old = MacSample.collect()
+            Thread.sleep(forTimeInterval:1)
+            let check = Readiness.compare(old,MacSample.collect())
+            print(check.headline,check.pressureText,check.gpu as Any,check.rows.count,"groups")
+            for row in check.rows.prefix(8) { print(row.title,row.cpu,row.gpu as Any,row.ram) }
+            guard !check.rows.isEmpty else { exit(1) }
+            return
+        }
         if args.count == 3 && args[1] == "--icon" {
             try render(Icon(),to:args[2]); return
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs {
+            for tab in Launcher.tabs + ["Usage","UsageNarrow"] {
                 model.tab = tab
-                let width:CGFloat = tab == "Graphics" ? 830 : 800
-                let height:CGFloat = tab == "Graphics" ? 620 : 600
-                let view = NSHostingView(rootView:Launcher(session:model).frame(width:width,height:height))
+                let width:CGFloat = ["Graphics","Usage"].contains(tab) ? 830 : 800
+                let height:CGFloat = width == 830 ? 620 : 600
+                let sample = Readiness(rows:[
+                    .init(name:"Blender",system:false,count:1,ram:8.2,cpu:148,gpu:57),
+                    .init(name:"fseventsd",system:true,count:1,ram:14.5,cpu:101),
+                    .init(name:"Google Chrome Helper (Renderer)",system:false,count:9,ram:5.3,cpu:34,gpu:4),
+                    .init(name:"WindowServer",system:true,count:1,ram:1.4,cpu:24,gpu:8),
+                    .init(name:"agy",system:false,count:18,ram:2.9,cpu:1)
+                ],gpu:68,pressure:2,busyGPU:true)
+                let view = NSHostingView(rootView:Launcher(session:model,previewCheck:tab.hasPrefix("Usage") ? sample : nil).frame(width:width,height:height))
                 view.appearance = NSAppearance(named:.darkAqua)
                 view.frame = NSRect(x:0,y:0,width:width,height:height)
                 view.layoutSubtreeIfNeeded()
