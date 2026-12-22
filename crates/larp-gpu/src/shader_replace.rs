@@ -443,6 +443,12 @@ pub fn open() -> Result<(), String> {
         let dir = folder()?;
         let portable = read(&dir, bundled_dir(&dir))?;
         let wide = dir.join("wide");
+        if std::env::var("LARP_MACOS_EXPECT_SHADERS").is_ok() {
+            let expected = std::env::var("LARP_MACOS_EXPECT_SHADERS").ok().and_then(|n| n.parse::<usize>().ok());
+            if portable.files.is_empty() || expected != Some(portable.files.len()) || !wide.is_dir() {
+                return Err("Mac shader inventory did not load completely; refusing to start gameplay".to_owned());
+            }
+        }
         if larp_core::host::on_macos() && wide.is_dir() {
             let variants = read(&wide, false)?;
             if variants.files.len() != portable.files.len() || portable.files.keys().any(|key| !variants.files.contains_key(key)) {

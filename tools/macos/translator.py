@@ -13,6 +13,7 @@ import tempfile
 import time
 
 import setup
+import session_report
 from rates import plain_line
 
 ROOT = setup.ROOT
@@ -208,6 +209,9 @@ def main(argv=None):
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
+    parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
+    parser.add_argument("--benchmark-profile", choices=("city", "night", "rain", "water"),
+                        help="use a matching private snapshot from benchmark-seeds with --motion")
     parser.add_argument("--streaming", action="store_true", help="prepare texture bursts and reuse matching warm pages")
     parser.add_argument("--native-half", action="store_true", help="experimental Metal half-precision shader arithmetic")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
@@ -257,6 +261,16 @@ def main(argv=None):
     parser.add_argument("--motion", choices=("control", "candidate"),
                         help="hidden CrossArch route on a copied --run save; control disables band and layout reuse")
     args = parser.parse_args(argv)
+    binary_path = BINARY
+    if args.verified_renderer:
+        if not args.play or args.translator != CROSS or args.arm64ec:
+            parser.error("Verified rollback requires CrossArch play")
+        binary_path = ROOT.parent/"builds/vodka/750ac18a/vodka.exe"
+        if setup.digest(binary_path) != "a613bb35322d456fb82e1503084ec8ee538f64fb65c41256742e26d27c531901":
+            raise ValueError("Rollback executable does not match the verified build.")
+        args.full_reflections = False
+    if args.benchmark_profile and (not args.motion or args.output != "1080p" or args.render_mode not in ("1080p", "native")):
+        parser.error("Benchmark profiles require --motion at native 1080p")
     if args.motion and (args.translator != CROSS or not args.run or not args.real_frames
                         or args.fullscreen or args.arm64ec or not args.streaming or args.hud == "metal"):
         parser.error("--motion needs windowed crossarch --run, --streaming and --real-frames")
@@ -423,10 +437,13 @@ def main(argv=None):
         overrides.update(LARP_PERF_OVERLAY="off" if args.hud == "metal" else args.hud,
                          MTL_HUD_ENABLED="1" if args.hud == "metal" else "0")
     if launch:
-        if not BINARY.is_file() or not saved.get("game"):
+        if not binary_path.is_file() or not saved.get("game"):
             raise ValueError("Run ./start-macos.sh --setup first to build the shared macdev binary.")
         # Older builds trust VirtualApple alone and can mislabel CrossArch.
-        with BINARY.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+        with binary_path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+            strict_pack = binary.find(b"LARP_MACOS_EXPECT_SHADERS") >= 0
+            if args.benchmark_profile and binary.find(b"LARP_MACOS_ROUTE") < 0:
+                raise ValueError("Rebuild for benchmark profile support.")
             if args.motion and binary.find(b"LARP_MACOS_MOTION") < 0:
                 raise ValueError("Rebuild with hidden motion support before benchmarking.")
             if binary.find(b"VODKA_COMPARE_TRANSLATOR") < 0:
@@ -442,12 +459,30 @@ def main(argv=None):
                 raise ValueError("Rebuild with ./start-macos.sh --setup for mesh pruning support.")
         # Staging copies only the executable. Keep packaged replacements paired
         # with it instead of picking up a different build from the checkout.
-        replacements = BINARY.parent / "shader-replace"
+        replacements = binary_path.parent / "shader-replace"
+        if args.verified_renderer:
+            # The verified control used translation only, even on wide heaps.
+            replacements = HOME/"rollback-translated"
+            replacements.mkdir(exist_ok=True)
+            if replacements.is_symlink() or any(replacements.iterdir()):
+                raise ValueError("Rollback shader folder must be empty.")
+        elif strict_pack:
+            if not replacements.is_dir():
+                replacements = binary_path.parents[2]/"shader-replace"
+            count = session_report.shader_count(replacements)
+            overrides["LARP_MACOS_EXPECT_SHADERS"] = str(count)
+            print(f"Verified matching shader layouts: {count} programs each.", flush=True)
         if replacements.is_dir():
             overrides["LARP_SHADER_REPLACE"] = "Z:" + str(replacements.resolve()).replace("/", "\\")
+        seed = HOME/"data"
+        if args.benchmark_profile:
+            seed = HOME/"benchmark-seeds"/args.benchmark_profile
+            if not seed.is_dir() or seed.is_symlink() or not any(seed.iterdir()) or any(p.is_symlink() for p in seed.rglob("*")):
+                raise ValueError(f"Provide a private copied save for {args.benchmark_profile} in {seed}")
+            overrides["LARP_MACOS_ROUTE"] = args.benchmark_profile
         game = setup.resolve_game(saved["game"], interactive=False)
         fxc = setup.compiler(True)
-        manifest = dict(binary=setup.digest(BINARY), game=str(game), game_hash=setup.GAME_HASH,
+        manifest = dict(binary=setup.digest(binary_path), game=str(game), game_hash=setup.GAME_HASH,
                         version=version, shared=setup.digest(lib/"external/libd3dshared.dylib"),
                         d3dmetal=setup.digest(lib/"external/D3DMetal.framework/Versions/A/D3DMetal"),
                         fxc=setup.digest(fxc), settings={**SETTINGS, **overrides})
@@ -456,7 +491,7 @@ def main(argv=None):
         else:
             pair = base/args.run
             cache = Path("cache")/f"d3dmetal-{version}"/"pipelines"
-            home = pair_home(pair, variant, manifest, HOME/"data",
+            home = pair_home(pair, variant, manifest, seed,
                              HOME/cache if args.prewarm and not args.motion else None)
     else:
         home = base/".probes"/args.translator
@@ -487,7 +522,7 @@ def main(argv=None):
     private_bin.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=private_bin) as temp:
         staged = Path(temp)/"vodka.exe"
-        shutil.copy2(BINARY, staged)
+        shutil.copy2(binary_path, staged)
         if setup.digest(staged) != manifest["binary"]:
             raise ValueError("Shared build changed during the probe. Retry with the finished build.")
         staged.replace(private_bin/"vodka.exe")
@@ -590,6 +625,11 @@ def main(argv=None):
         subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
                         "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
                        stderr=subprocess.STDOUT, check=True)
+    if args.play and not args.no_play_log:
+        try:
+            session_report.save(log, HOME)
+        except (OSError, ValueError) as exc:
+            print(f"Could not summarize session: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

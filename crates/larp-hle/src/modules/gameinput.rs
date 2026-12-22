@@ -1752,8 +1752,8 @@ impl Hub {
             Default::default()
         };
         if larp_gpu::motion::enabled() {
-            let (left_y, right_x, right_y) = larp_gpu::motion::sticks();
-            let mut pad = PadState { left_y, right_x, right_y, ..PadState::default() };
+            let (left_y, right_x, right_y, right_trigger, left_trigger) = larp_gpu::motion::controls();
+            let mut pad = PadState { left_y, right_x, right_y, right_trigger, left_trigger, ..PadState::default() };
             if quick_start::confirm(false) {
                 pad.buttons |= A;
             }

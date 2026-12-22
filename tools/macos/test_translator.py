@@ -13,6 +13,33 @@ import translator as t
 
 
 class Comparison(unittest.TestCase):
+    def test_summary_uses_real_frames_and_slowest_intervals_across_samples(self):
+        session = t.session_report.summary([
+            "shader replacements: folder read usable=109 refused=0",
+            "macOS frame rates seconds=1 real=50 generated=0",
+            "macOS real frame samples interval_us=[20000, 16000, 125000]",
+            "macOS texture reuse kept_hits=3 shown_hits=1 misses=1 kept_bytes=1073741824 available_mb=4096",
+            "macOS frame rates seconds=2 real=70 generated=0",
+            "macOS real frame samples interval_us=[25000, 16000]",
+            "macOS frame rates seconds=",
+        ])
+        self.assertEqual((session["fps"], session["low"], session["timely"]), (40, 8, 60))
+        self.assertEqual((session["cache"], session["peak"], session["hitches"]), (80, 1, 1))
+        self.assertEqual(session["shaders"], [109])
+        self.assertIsNone(t.session_report.summary(["shader replacements: folder read usable=0"]))
+
+    def test_shader_inventory_rejects_empty_and_mismatched_layouts(self):
+        pack = self.root/"pack"
+        (pack/"wide").mkdir(parents=True)
+        with self.assertRaises(ValueError):
+            t.session_report.shader_count(pack)
+        (pack/"a.dxil").write_bytes(b"portable")
+        (pack/"wide/b.dxil").write_bytes(b"wide")
+        with self.assertRaises(ValueError):
+            t.session_report.shader_count(pack)
+        (pack/"wide/b.dxil").rename(pack/"wide/a.dxil")
+        self.assertEqual(t.session_report.shader_count(pack), 1)
+
     def test_fullscreen_matches_wine_monitor_below_notch(self):
         for display in ((1728, 1117), (1512, 982), (1920, 1200)):
             for output, mode, expected, height in (("1080p", "960p", "1920x1200", 960),

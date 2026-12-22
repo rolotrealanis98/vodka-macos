@@ -15920,6 +15920,7 @@ impl Meter {
                 }
                 tracing::info!(
                     kept_bytes = crate::mips::kept_bytes(), kept_hits, shown_hits, misses, retained, evicted,
+                    available_mb = available_physical_ram().map(|n| n >> 20),
                     "macOS texture reuse"
                 );
             }

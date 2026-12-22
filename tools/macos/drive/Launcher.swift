@@ -1,8 +1,9 @@
 import SwiftUI
 import AppKit
+import Charts
 
 struct Launcher: View {
-    static let tabs = ["Graphics","Session","Metal","Tuning","Tools"]
+    static let tabs = ["Graphics","Session","Metal","Tuning","Stats","Tools"]
     @ObservedObject var session: Session
     private var config: Configuration { session.config }
     let muted = Color(rgb:0xbfb9ce)
@@ -64,6 +65,7 @@ struct Launcher: View {
                     case "Session": playOptions
                     case "Metal": metal
                     case "Tuning": tuning
+                    case "Stats": stats
                     default: tools
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -177,6 +179,7 @@ struct Launcher: View {
                 .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
             Divider()
             setting("Full-detail reflections",$session.config.fullReflections)
+                .disabled(session.options.verified == true)
                 .help("Trace water and glass at full resolution without raising global illumination. May lower FPS.")
             setting("Fast GPU waits",$session.config.fence)
             setting("Parallel texture streaming",$session.config.streaming)
@@ -218,6 +221,37 @@ struct Launcher: View {
         }
     }
 
+    @ViewBuilder var stats: some View {
+        if let r = session.report, !r.timeline.isEmpty {
+            VStack(alignment:.leading,spacing:9) {
+                HStack {
+                    Text("Last logged play").font(.headline)
+                    Spacer()
+                    Text(String(format:"%.1f real FPS",r.fps)).bold()
+                }
+                Chart {
+                    ForEach(r.timeline.indices,id:\.self) { i in
+                        LineMark(x:.value("Sample",i),y:.value("Frame time (ms)",r.timeline[i])).foregroundStyle(coral)
+                    }
+                    RuleMark(y:.value("50 FPS",20)).lineStyle(StrokeStyle(dash:[4,4])).foregroundStyle(muted)
+                }.chartXAxis(.hidden).frame(height:67)
+                Text("Frame time (ms) · peak sample per group · target 20 ms").font(.caption).foregroundStyle(muted)
+                if let low = r.low, let timely = r.timely {
+                    Text(String(format:"1%% low %.1f FPS   ·   %.1f%% ≤20 ms   ·   %d hitches",low,timely,r.hitches))
+                }
+                if let cache = r.cache {
+                    Text(String(format:"Texture reuse %.1f%%   ·   %.2f GiB peak",cache,r.peak))
+                }
+                if let available = r.available {
+                    Text(String(format:"Lowest available RAM %.1f GiB",available/1024))
+                }
+                Text("Shaders loaded per layout: " + (r.shaders.isEmpty ? "Unknown" : r.shaders.map(String.init).joined(separator:" / ")))
+            }.monospacedDigit()
+        } else {
+            Text("Enable Gameplay logs in Session, then finish a drive to see frame times, texture reuse and memory here.").foregroundStyle(muted)
+        }
+    }
+
     var tools: some View {
         VStack(alignment:.leading,spacing:14) {
             Text("MetalSharp Wine \(wine == wine16 ? 16 : 17)   ·   GPTK 4.0b4").foregroundStyle(muted)
@@ -226,6 +260,11 @@ struct Launcher: View {
                 Button("Prepare shaders") { session.run("--prepare-only") }
             }.controlSize(.large).disabled(session.busy)
             Divider()
+            if files.fileExists(atPath:rollback.path) {
+                setting("Use verified renderer for Play",Binding(get:{session.options.verified == true},
+                    set:{session.options.verified = $0})).toggleStyle(.switch).disabled(session.busy)
+                    .help("Use the verified translation-only renderer on the next launch. Full-detail reflections require the new build.")
+            }
             link("Saved games","folder",profile.appendingPathComponent("data"))
             link("Session logs","chart.xyaxis.line",playHome)
             link("Launcher log","doc.text",logFile)
@@ -349,6 +388,11 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             native.diagnostics = "GPU timing"
             precondition(native.arguments("--play",options:full).contains("--gpu-times"))
             let play = Configuration(16).arguments("--play",options:full)
+            var rollbackOptions = full
+            rollbackOptions.verified = true
+            ultra.fullReflections = true
+            let fallback = ultra.arguments("--play", options:rollbackOptions)
+            precondition(fallback.contains("--verified-renderer") && !fallback.contains("--full-reflections"))
             precondition(play.contains("--prewarm") && !play.contains("--learn-stalls"))
             precondition(play.contains("--no-play-log") && play.contains("--fullscreen") && play.contains("metal"))
             precondition(!Configuration(4).arguments("--play",options:full).contains("--no-play-log"))

@@ -35,9 +35,17 @@ const ROUTE: &[(u64, &str, f32, f32, f32)] = &[
     (70000, "settle", 0., 0., 0.),
 ];
 
-pub fn sticks() -> (f32, f32, f32) {
-    let (_, _, forward, yaw, pitch) = ROUTE[STEP.load(Ordering::Relaxed)];
-    (forward, yaw, pitch)
+pub fn controls() -> (f32, f32, f32, f32, f32) {
+    static PROFILE: OnceLock<String> = OnceLock::new();
+    let profile = PROFILE.get_or_init(|| std::env::var("LARP_MACOS_ROUTE").unwrap_or_default());
+    let (_, phase, forward, yaw, pitch) = ROUTE[STEP.load(Ordering::Relaxed)];
+    // City starts in a vehicle. Night/rain use the normal walking route
+    // from scene-specific saves; water stays on the original shoreline.
+    match profile.as_str() {
+        "city" => (0., yaw * 0.35, pitch, forward * 0.55, if phase == "settle" { 1. } else { 0. }),
+        "water" => (0., yaw, pitch, 0., 0.),
+        _ => (forward, yaw, pitch, 0., 0.),
+    }
 }
 
 #[derive(Default)]

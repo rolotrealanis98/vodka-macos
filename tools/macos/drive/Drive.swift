@@ -3,7 +3,11 @@ import AppKit
 
 let files = FileManager.default
 let home = files.homeDirectoryForCurrentUser
-let root = home.appendingPathComponent("Documents/GitHub/personal/vodka-macos-rolo")
+let hub = home.appendingPathComponent("Documents/GitHub/personal/gta-vi-mac")
+let checkout = hub.appendingPathComponent("vodka-macos-rolo")
+let root = files.fileExists(atPath:checkout.appendingPathComponent("start-macos.sh").path)
+    ? checkout : home.appendingPathComponent("Documents/GitHub/personal/vodka-macos-rolo")
+let rollback = hub.appendingPathComponent("builds/vodka/750ac18a/vodka.exe")
 let profile = home.appendingPathComponent(".cache/vodka-macos/profiles/crossarch-ultra")
 let playHome = profile.appendingPathComponent("translator-comparison/.play/crossarch")
 let wine16 = root.appendingPathComponent("target/macos/wine16/MetalSharp-Wine.app")
@@ -29,6 +33,7 @@ struct PlayOptions: Codable {
     var hud = HUD.off
     var logging = false
     var preload = false
+    var verified: Bool?
 }
 
 struct Configuration: Codable, Equatable {
@@ -161,7 +166,8 @@ struct Configuration: Codable, Equatable {
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
         if let anisotropy { a += ["--anisotropy",String(anisotropy)] }
-        if fullReflections { a.append("--full-reflections") }
+        if options.verified == true && action == "--play" { a.append("--verified-renderer") }
+        else if fullReflections { a.append("--full-reflections") }
         if streaming { a.append("--streaming") }
         if nativeHalf { a.append("--native-half") }
         if barrier { a.append("--barrier-after") }
@@ -204,7 +210,21 @@ func gameRunning() throws -> Bool {
     return p.terminationStatus != 1
 }
 
+struct DriveReport: Decodable {
+    let fps: Double
+    let low, cache, available, timely: Double?
+    let peak: Double
+    let hitches: Int
+    let timeline: [Double]
+    let shaders: [Int]
+    static func latest() -> Self? {
+        guard let data = try? Data(contentsOf:profile.appendingPathComponent("last-session.json")) else { return nil }
+        return try? JSONDecoder().decode(Self.self,from:data)
+    }
+}
+
 @MainActor final class Session: ObservableObject {
+    @Published var report: DriveReport?
     // Mirror setup.display_output for the Wine monitor below the camera housing.
     var tall: Bool {
         guard options.fullscreen else { return false }
@@ -257,6 +277,8 @@ func gameRunning() throws -> Bool {
     @Published var status = ""
     @Published var failed = false
     init(preview: Bool = false) {
+        report = preview ? DriveReport(fps:38,low:24,cache:82,available:8192,timely:12,peak:13.8,hitches:4,
+                                      timeline:[24,28,26,37,25,28,30,27,29,25,26],shaders:[109,109]) : DriveReport.latest()
         if !preview, let data = UserDefaults.standard.data(forKey:"playOptions"),
            let saved = try? JSONDecoder().decode(PlayOptions.self,from:data) {
             options = saved
@@ -286,6 +308,7 @@ func gameRunning() throws -> Bool {
             if meshPrune { args.append("--mesh-prune") }
             let p = command(args)
             let quiet = p.arguments?.contains("--no-play-log") == true
+            let canRollBack = action == "--play" && options.verified != true && files.fileExists(atPath:rollback.path)
             p.standardOutput = handle
             p.standardError = handle
             p.terminationHandler = { process in
@@ -295,6 +318,12 @@ func gameRunning() throws -> Bool {
                 Task { @MainActor in
                     self.busy = false
                     self.failed = !success
+                    if !success && canRollBack {
+                        self.options.verified = true
+                        self.status = "Launch failed. Next Play uses the verified renderer. See Tools to switch back."
+                        return
+                    }
+                    if success && action == "--play" && !quiet { self.report = DriveReport.latest() }
                     self.status = success ? (action == "--play" ? "Session finished" : action == "--probe" ? "Runtime checks passed" : "Shader preparation finished") : (quiet ? "Launch failed. Enable gameplay logs and retry." : "Launch failed. Open the launcher log for details.")
                 }
             }
