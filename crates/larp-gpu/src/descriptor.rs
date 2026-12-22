@@ -1390,17 +1390,22 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
 /// title's heaps) by 16-byte loads, each one access.
 #[inline]
 fn read_words<const N: usize>(handle: u64) -> [u32; N] {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
     if handle & 15 == 0 {
+        #[cfg(target_arch = "x86_64")]
+        type HalfSlot = core::arch::x86_64::__m128i;
+        #[cfg(target_arch = "arm64ec")]
+        type HalfSlot = core::arch::aarch64::uint32x4_t;
+        const { assert!(std::mem::size_of::<HalfSlot>() == 16); }
+        let p = handle as *const HalfSlot;
         if N == 8 {
             // Fast path for full 32-byte view records (two aligned 16-byte loads,
             // no zero-init or chunk copy loop).
-            let p = handle as *const core::arch::x86_64::__m128i;
             // SAFETY: 32-byte descriptor slot, 16-byte aligned; volatile ensures
             // each 16-byte half is loaded whole.
             let pair = unsafe { [p.read_volatile(), p.add(1).read_volatile()] };
             let mut out = [0u32; N];
-            // SAFETY: `N == 8`, so `out` is 32 bytes matching `[__m128i; 2]`.
+            // SAFETY: `N == 8`, so `out` is 32 bytes matching `[HalfSlot; 2]`.
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     (&raw const pair).cast::<u32>(),
@@ -1414,9 +1419,7 @@ fn read_words<const N: usize>(handle: u64) -> [u32; N] {
         for (k, part) in words.chunks_mut(4).enumerate() {
             // SAFETY: inside the slot (16 bytes at least, 32 for a view's
             // whole record), aligned; volatile, so one load of the 16 bytes.
-            let four: [u32; 4] = unsafe {
-                std::mem::transmute(((handle + 16 * k as u64) as *const core::arch::x86_64::__m128i).read_volatile())
-            };
+            let four: [u32; 4] = unsafe { std::mem::transmute(p.add(k).read_volatile()) };
             part.copy_from_slice(&four[..part.len()]);
         }
         return words;
@@ -2187,6 +2190,24 @@ mod placed_view_tests {
         assert_ne!(generation, next);
         assert!(views.pool_view_keys(resource).is_empty());
         assert_eq!(views.pool_view_keys(300), [u64::from(next) << 32 | u64::from(index)]);
+    }
+
+    #[test]
+    fn read_record_preserves_word_order_in_headers_and_full_slots() {
+        #[repr(align(16))]
+        struct Slot([u8; 48]);
+        let slot = Slot(std::array::from_fn(|i| i as u8));
+        for offset in 0..16 {
+            let handle = slot.0[offset..].as_ptr() as u64;
+            let words: [u32; 8] = std::array::from_fn(|i| {
+                let start = offset + 4 * i;
+                u32::from_ne_bytes(slot.0[start..start + 4].try_into().unwrap())
+            });
+            assert_eq!(read_words::<3>(handle), words[..3]);
+            assert_eq!(read_words::<4>(handle), words[..4]);
+            assert_eq!(read_words::<5>(handle), words[..5]);
+            assert_eq!(read_words::<8>(handle), words);
+        }
     }
 
     #[test]
