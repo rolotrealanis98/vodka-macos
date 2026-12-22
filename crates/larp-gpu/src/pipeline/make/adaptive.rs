@@ -301,7 +301,7 @@ struct Plan {
     ranked: VecDeque<Arc<Pending>>,
     // Exact prior draws missing from the title's initial creation batch.
     recovered: VecDeque<Arc<Pending>>,
-    cached: Option<std::sync::mpsc::Receiver<cached_draws::Recovered>>,
+    cached: Option<cached_draws::Reader>,
     replayed: usize,
     trace_replay: bool,
     traced: Vec<Arc<Pending>>,
@@ -335,9 +335,17 @@ impl Plan {
         }
     }
 
+    fn poll_history(&mut self, elapsed: Duration) -> Option<cached_draws::Recovered> {
+        let Some(reader) = &self.cached else { return Some(Default::default()) };
+        let recovered = reader.poll(elapsed)?;
+        self.cached = None;
+        Some(recovered)
+    }
+
     // A cold driver may exhaust the streaming window before even the
     // ordinary ranked list drains. Spend the reserve on known draws first.
     fn next_loading(&mut self, extended: bool, spare: bool) -> Option<(Arc<Pending>, LoadingSource)> {
+        let spare = spare && self.cached.is_none();
         if spare && let Some(p) = self.recovered.pop_front() {
             return Some((p, LoadingSource::Recovered));
         }
@@ -661,6 +669,30 @@ pub(super) fn single_target(g: &GraphicsState) -> bool {
     g.targets.NumRenderTargets == 1 && g.is_depth_tested_geometry()
 }
 
+pub(super) fn depth_replay(mode: Option<&str>) -> bool {
+    matches!(mode, Some("depth" | "history"))
+}
+
+// A successful three-target draw can stall for 340 ms alongside a second
+// compile in the same frame. Only the opt-in depth reader
+// can reuse this exact state. Do not widen single_target() for predictions.
+pub(super) fn hitch_threshold(depth: bool) -> Duration {
+    Duration::from_millis(if depth { 250 } else { 500 })
+}
+
+pub(super) fn record_depth_stall(g: &GraphicsState, depth: bool) -> bool {
+    single_target(g) || (depth && g.targets.NumRenderTargets == 3 && g.is_depth_tested_geometry())
+}
+
+// A six-target material blocked two recording workers for up to 347 ms.
+// These states must never feed single-target predictions. Admit only a
+// successful mesh/pixel draw with a long wait, or its exact saved hitch key.
+pub(super) fn exact_material_stall(
+    g: &GraphicsState, depth: bool, mesh_pixel: bool, long_wait: bool,
+) -> bool {
+    depth && mesh_pixel && long_wait && g.targets.NumRenderTargets == 6 && g.is_depth_tested_geometry()
+}
+
 // Snapshot references under the lock and build the index after releasing it.
 fn recovery_inputs<'a>(
     map: &HashMap<String, Arc<Pending>>,
@@ -695,7 +727,7 @@ fn recovery_pairs(live: Vec<Arc<Pending>>, drawn: &HashSet<String>) -> HashMap<S
 // Lazy startup sees only the states already created by the title. It can
 // draw the same mesh and pixel shaders with different targets much later.
 // Prefer completed single-target disk results, then recover with live pairs.
-fn recover_draws(start: Instant, workers: usize) {
+fn recover_draws(start: Instant, workers: usize, cached: cached_draws::Recovered) {
     if workers == 0 || start.elapsed() >= Duration::from_secs(2)
         || crate::rt::MAC_DXR_STARTED.load(Ordering::Relaxed)
         || !room_for_predictions(true, avail_memory_headroom())
@@ -713,17 +745,14 @@ fn recover_draws(start: Instant, workers: usize) {
         recovery_inputs(map, drawn)
     };
     let Some(plan) = PLAN.get() else { return };
-    let (reader, reserve) = {
-        let mut plan = plan.lock().unwrap_or_else(|e| e.into_inner());
-        let reserve = (workers.min(24) * 128).saturating_sub(plan.early_reserve.len() + plan.idle_reserve);
-        (plan.cached.take(), reserve)
+    let reserve = {
+        let plan = plan.lock().unwrap_or_else(|e| e.into_inner());
+        (workers.min(24) * 128).saturating_sub(plan.early_reserve.len() + plan.idle_reserve)
     };
     if reserve == 0 {
         return;
     }
     let pairs = recovery_pairs(live, drawn);
-    // Never wait on the reader. Late materials can have no live pair at all.
-    let cached = reader.and_then(|rx| rx.try_recv().ok()).unwrap_or_default();
     if crate::rt::MAC_DXR_STARTED.load(Ordering::Relaxed) {
         return;
     }
@@ -791,8 +820,15 @@ impl LoadingTail {
         let tick = Instant::now();
         let extended = extended_loading();
         if !self.checked_history {
-            self.checked_history = true;
-            recover_draws(*start, WORKERS.load(Ordering::Relaxed) as usize);
+            // Probe once per progress tick. Release the plan lock before
+            // inspecting the shared pipeline map or resolving live pairs.
+            let cached = PLAN.get().and_then(|plan| {
+                plan.lock().unwrap_or_else(|e| e.into_inner()).poll_history(start.elapsed())
+            });
+            if let Some(cached) = cached {
+                self.checked_history = true;
+                recover_draws(*start, WORKERS.load(Ordering::Relaxed) as usize, cached);
+            }
         }
         let cap = in_world_worker_cap().min(WORKERS.load(Ordering::Relaxed) as usize);
         while tick.elapsed() < interval {
@@ -841,7 +877,9 @@ fn fill_ranked(slots: usize, extended: bool) -> (usize, bool) {
     let mut count = 0;
     let spare = room_for_predictions(true, memory);
     while count < slots {
-        let Some((p, source)) = plan.next_loading(extended, spare) else { return (count, true) };
+        let Some((p, source)) = plan.next_loading(extended, spare) else {
+            return (count, plan.cached.is_none());
+        };
         if eligible(&p) {
             if plan.trace_replay && source == LoadingSource::Recovered {
                 tracing::info!(key = %p.key(), shaders = ?p.shaders, "pipelines: recovered draw candidate");
@@ -1062,6 +1100,30 @@ mod tests {
         assert_eq!(plan.next_loading(false, false).unwrap().1, LoadingSource::Ranked);
         assert!(plan.next_loading(false, false).is_none());
         assert_eq!(plan.next_loading(false, true).unwrap().1, LoadingSource::Recovered);
+    }
+
+    #[test]
+    fn late_reader_preserves_reserves_until_timeout() {
+        let (tx, reader) = cached_draws::Reader::channel(Duration::from_secs(1));
+        let mut plan = Plan { cached: Some(reader), ..Default::default() };
+        let job = Arc::new(Pending::new(vec![crate::pipeline::shader("pixel", b"job")], None));
+        plan.ranked.push_back(job.clone());
+        plan.early_reserve.push_back(job);
+        assert!(plan.poll_history(Duration::ZERO).is_none());
+        assert_eq!(plan.next_loading(true, true).unwrap().1, LoadingSource::Ranked);
+        assert!(plan.next_loading(true, true).is_none());
+        assert!(plan.poll_history(Duration::from_secs(1)).unwrap().priority.is_empty());
+        assert!(tx.try_send(Default::default()).is_err());
+        assert_eq!(plan.next_loading(true, true).unwrap().1, LoadingSource::Reserve);
+    }
+
+    #[test]
+    fn depth_threshold_is_opt_in() {
+        assert!(!depth_replay(Some("1")));
+        assert!(depth_replay(Some("depth")));
+        assert!(Duration::from_millis(341) >= hitch_threshold(true));
+        assert!(Duration::from_millis(249) < hitch_threshold(true));
+        assert_eq!(hitch_threshold(false), Duration::from_millis(500));
     }
 
     #[test]

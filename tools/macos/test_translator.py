@@ -430,7 +430,7 @@ class Comparison(unittest.TestCase):
             self.assertEqual(serial["LARP_HEAP_PASS_HELPERS"], "0")
             self.assertEqual(serial["METALSHARP_PIPELINE_CACHE"], "1")
             self.assertTrue({"LARP_P78_SPLIT", "LARP_THIN_BOOST", "LARP_DSTORAGE_YIELD_MS"}.isdisjoint(serial))
-            self.assertEqual(run.call_args.kwargs["env"]["LARP_MACOS_HITCH_REPLAY"], "1")
+            self.assertEqual(run.call_args.kwargs["env"]["LARP_MACOS_HITCH_REPLAY"], "depth")
             self.assertNotIn("LARP_MESH_DECLARED_PRUNE", serial)
             with self.assertRaisesRegex(ValueError, "mesh pruning support"):
                 t.main([*ultra_args, "--prewarm", "--mesh-prune"])

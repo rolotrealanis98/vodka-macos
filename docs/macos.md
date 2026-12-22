@@ -82,7 +82,16 @@ For the private CrossArch play prefix, close the game and use
 to do full shader preparation without launching. Use the same `LARP_MACOS_HOME`
 for play. This does not force the next session to preload the whole creation list.
 
+`--full-reflections` (Metal → Full-detail reflections) requests the full water
+and glass tracing grid independently of GI. Off by default. The loader checks
+the build and grid layout before editing its private copy. Check for
+`reflections: full detail at every quality level` on launch.
+
 `--play --learn-stalls` enables cached draw recovery during selective loading.
+With CrossArch and `--streaming`, depth replay remembers up to 128 recent
+successful stalls (100 ms for one or three targets; 250 ms for six-target
+mesh materials). Only exact prior draws qualify for multi-target recovery.
+Full `--prewarm` uses a different path and does not enable this reader.
 Before launch it reads the most recent local play log and appends hints for
 single-target depth-tested pipelines with a wait of at least 100 ms, only
 if their exact keys are already in the local draw history. The predictor
@@ -1425,7 +1434,7 @@ variable unset for the regular schedule.
 
 On Series S, extended mode can use one of those 128 slots per worker
 for variants of single-target geometry that previously stalled for at
-least 500 ms. The cache writer saves the exact pipeline keys in
+least 500 ms (250 ms in depth replay). The cache writer saves the exact pipeline keys in
 `macos-hitch-pipelines.txt`. A later launch must find a matching draw,
 graphics state and shader family before it can prioritize an unseen
 variant. Prior draws still go first. An installation without recorded

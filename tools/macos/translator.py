@@ -530,7 +530,7 @@ def main(argv=None):
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
                 if arm and args.streaming:
-                    env["LARP_MACOS_HITCH_REPLAY"] = "1"
+                    env["LARP_MACOS_HITCH_REPLAY"] = "depth"
                 if arm and (args.render_mode in ("960p", "1008p", "1080p") or (args.render_mode == "native" and args.real_frames)):
                     env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
