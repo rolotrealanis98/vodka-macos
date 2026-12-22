@@ -24,7 +24,7 @@ fn separate(src: u64, bytes: u64, output: u64, size: u64) -> bool {
 }
 
 pub(super) fn decodes(jobs: &[Job], output: u64, size: u64) -> bool {
-    crate::perf_flags::macos_streaming()
+    crate::motion::reuse()
         && jobs.iter().all(|job| {
             job.decodes.iter().all(|&(_, (src, bias), _, _, bytes)| {
                 bytes >= 12 && bias < 16 && separate(src, bias + u64::from(bytes), output, size)
@@ -84,7 +84,7 @@ fn remove_overwritten<R>(
 
 pub(super) fn copies(copies: &Copies, jobs: &[Job], writes: &mut Vec<(usize, Arc<Range>)>) {
     static SAVED: AtomicU64 = AtomicU64::new(0);
-    if !crate::perf_flags::macos_streaming()
+    if !crate::motion::reuse()
         || !writes.iter().all(|(k, range)| {
             let g = &jobs[*k].geometries;
             !range.array && !g.is_empty() && copy_len(g).0 <= range.len

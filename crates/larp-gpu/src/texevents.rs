@@ -1262,7 +1262,7 @@ fn texture_shard(address: u64, workers: usize) -> usize {
 fn send_late(late: &Arc<Late>) {
     static THREADS: OnceLock<Vec<std::sync::mpsc::Sender<Arc<Late>>>> = OnceLock::new();
     let threads = THREADS.get_or_init(|| {
-        let count = if crate::perf_flags::macos_streaming() { 4 } else { 1 };
+        let count = if crate::motion::reuse() { 4 } else { 1 };
         let mut readers = Vec::new();
         for i in 0..count {
             let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
@@ -4468,7 +4468,7 @@ pub(crate) fn take() -> Option<Drained> {
                 // Help other addresses while readers work. Only the first
                 // pending read per address may move ahead of a blocked one.
                 // Keep the original ordered publication and release barrier.
-                if unread.len() > 1 && crate::perf_flags::macos_streaming() {
+                if unread.len() > 1 && crate::motion::reuse() {
                     let mut seen = std::collections::HashSet::new();
                     for late in &unread {
                         if seen.insert(late.address) {

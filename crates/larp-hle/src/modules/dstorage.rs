@@ -582,7 +582,8 @@ fn scheduler() -> Option<&'static Scheduler> {
                 burst_threshold: None,
                 finished_waiters: 0,
                 barrier_interval: if larp_core::host::on_macos()
-                    && std::env::var("LARP_MACOS_STREAMING").as_deref() == Ok("1") { 8 } else { 0 },
+                    && std::env::var("LARP_MACOS_STREAMING").as_deref() == Ok("1")
+                    && std::env::var("LARP_MACOS_MOTION").as_deref() != Ok("control") { 8 } else { 0 },
                 ordinary_starts: 0,
             }),
             work: Condvar::new(),

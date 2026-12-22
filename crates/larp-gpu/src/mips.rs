@@ -1947,7 +1947,7 @@ fn detile(
         max_sub = max_sub.max(sub);
         sub_list.push((level, slice, sub));
     }
-    let batched = if crate::perf_flags::macos_streaming() && sub_list.len() > 1
+    let batched = if crate::motion::reuse() && sub_list.len() > 1
         && max_sub.saturating_sub(min_sub) < 256 {
         footprints_batch(hosted.desc(), min_sub, max_sub - min_sub + 1)
     } else {
@@ -1960,7 +1960,8 @@ fn detile(
             Some(batch) => batch
                 .get((sub - min_sub) as usize)
                 .copied()
-                .filter(|&(_, _, _, n)| n > 0),
+                .filter(|&(_, _, _, n)| n > 0)
+                .or_else(|| footprint(hosted.desc(), sub)),
             None => footprint(hosted.desc(), sub),
         };
         let Some((mut f, rows, row_bytes, n)) = got else {
@@ -2534,7 +2535,7 @@ impl Store {
             return;
         };
         self.limit = kept_limit(f.target(), kept_cap());
-        if crate::perf_flags::macos_streaming() {
+        if crate::motion::reuse() {
             // Sample at most once per second. Withdraw unused capacity first;
             // do not evict a full cache in one frame or oscillate at the floor.
             if self.sampled.is_none_or(|t| t.elapsed().as_secs() >= 1) {
