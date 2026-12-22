@@ -38,6 +38,26 @@ pub(super) fn repair(table: &mut [u8]) -> bool {
     true
 }
 
+/// Beer via freyandere, VODKA #5090 (951d0324). Validate all four
+/// surface grids before changing any bytes in the loader's private copy.
+pub(super) fn full_reflections(table: &mut [u8]) -> bool {
+    const GRID: usize = 0x20;
+    const HALF: [u8; 12] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    if table.len() != SIZE {
+        return false;
+    }
+    for (level, row) in table.chunks_exact(ROW).enumerate() {
+        let expected = if level == 3 { [0; 12] } else { HALF };
+        if row[GRID..GRID + 12] != expected {
+            return false;
+        }
+    }
+    for row in table.chunks_exact_mut(ROW).take(3) {
+        row[GRID..GRID + 12].fill(0);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +73,34 @@ mod tests {
             }
         }
         table
+    }
+
+    #[test]
+    fn full_detail_preserves_gi_and_rejects_partial_matches() {
+        let mut table = fixture();
+        assert!(repair(&mut table));
+        for level in 0..4 {
+            for surface in 0..3 {
+                let at = level * ROW + 0x20 + surface * 4;
+                table[at..at + 4].copy_from_slice(&u32::from(level < 3).to_le_bytes());
+            }
+        }
+        assert!(!full_reflections(&mut table[..SIZE - 1]));
+        for level in 0..4 {
+            let mut other = table;
+            other[level * ROW + 0x28] ^= 1;
+            let before = other;
+            assert!(!full_reflections(&mut other));
+            assert_eq!(other, before);
+        }
+        let mut expected = table;
+        for level in 0..3 {
+            for offset in [0x20, 0x24, 0x28] {
+                expected[level * ROW + offset] = 0;
+            }
+        }
+        assert!(full_reflections(&mut table));
+        assert_eq!(table, expected);
     }
 
     #[test]

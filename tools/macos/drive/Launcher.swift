@@ -176,6 +176,8 @@ struct Launcher: View {
             Text("Keeps roads and angled surfaces clearer at a distance.")
                 .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
             Divider()
+            setting("Full-detail reflections",$session.config.fullReflections)
+                .help("Trace water and glass at full resolution without raising global illumination. May lower FPS.")
             setting("Fast GPU waits",$session.config.fence)
             setting("Parallel texture streaming",$session.config.streaming)
             setting("Native FP16 shaders",$session.config.nativeHalf)
@@ -322,6 +324,12 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(["--anisotropy","16","--streaming","--native-half","--fence-probe","--real-frames"].allSatisfy(flags.contains))
             }
             var measured = ultra
+            precondition(!ultra.arguments("--play").contains("--full-reflections"))
+            measured.fullReflections = true
+            let restoredGrid = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(measured))
+            precondition(restoredGrid.arguments("--play").contains("--full-reflections"))
+            measured.fullReflections = false
+            precondition(measured == ultra)
             measured.diagnostics = "GPU timing"
             measured.streaming = false
             measured.fence = false

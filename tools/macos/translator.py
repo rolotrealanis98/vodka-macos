@@ -207,6 +207,7 @@ def main(argv=None):
     parser.add_argument("--line-aa", action="store_true", help="smooth diagonal steps after MetalFX instead of sharpening")
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
+    parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
     parser.add_argument("--streaming", action="store_true", help="prepare texture bursts and reuse matching warm pages")
     parser.add_argument("--native-half", action="store_true", help="experimental Metal half-precision shader arithmetic")
     parser.add_argument("--barrier-after", action="store_true", help="scope direct texture destination waits")
@@ -352,6 +353,8 @@ def main(argv=None):
         overrides["LARP_MACOS_FAST_WAIT"] = "1"
     if args.anisotropy:
         overrides["LARP_ANISOTROPY"] = str(args.anisotropy)
+    if args.full_reflections:
+        overrides["LARP_FULL_REFLECTIONS"] = "1"
     if args.streaming:
         overrides["LARP_MACOS_STREAMING"] = "1"
     if args.native_half:

@@ -38,6 +38,11 @@ struct Configuration: Codable, Equatable {
     var diagnostics = "Off"
     var textureCacheGB: Int?
     var anisotropy: Int?
+    private var fullGrid: Bool?
+    var fullReflections: Bool {
+        get { fullGrid == true }
+        set { fullGrid = newValue ? true : nil }
+    }
     private var halfShaders: Bool?, streamBursts: Bool?
     var nativeHalf: Bool {
         get { halfShaders == true }
@@ -156,6 +161,7 @@ struct Configuration: Codable, Equatable {
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
         if let anisotropy { a += ["--anisotropy",String(anisotropy)] }
+        if fullReflections { a.append("--full-reflections") }
         if streaming { a.append("--streaming") }
         if nativeHalf { a.append("--native-half") }
         if barrier { a.append("--barrier-after") }

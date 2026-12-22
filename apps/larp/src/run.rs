@@ -34,15 +34,26 @@ pub fn run(
 
     // Patch only the loader's private copy. The original hash selects the
     // supported image, and both ends of the table must be file-backed.
+    let full_reflections = std::env::var("LARP_FULL_REFLECTIONS").as_deref() == Ok("1");
     if hash.as_str() == gi_ultra::BUILD {
         let start = prepared.info.rva_to_file_offset(gi_ultra::TABLE);
         let end = prepared.info.rva_to_file_offset(gi_ultra::TABLE + gi_ultra::SIZE as u32 - 1);
         let table = start.zip(end).and_then(|(lo, hi)| prepared.bytes.get_mut(lo as usize..=hi as usize));
-        if table.is_some_and(gi_ultra::repair) {
+        let table = table.unwrap_or_default();
+        if gi_ultra::repair(table) {
             tracing::info!("reflections: restored finite Ultra GI ranges in the prepared image");
+            if full_reflections {
+                if gi_ultra::full_reflections(table) {
+                    tracing::info!("reflections: full detail at every quality level");
+                } else {
+                    tracing::warn!("reflections: unrecognized surface grids, keeping original detail");
+                }
+            }
         } else {
             tracing::warn!("reflections: unrecognized GI table, leaving ranges unchanged");
         }
+    } else if full_reflections {
+        tracing::warn!("reflections: full detail is not known for this game version");
     }
     let images = cfg.cache_subdir("images")?;
     larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
