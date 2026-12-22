@@ -408,6 +408,14 @@ class Comparison(unittest.TestCase):
                           "--render-mode", "1080p", "--fullscreen", "--real-frames", "--fps", "40",
                           "--texture-cache-gb", "24", "--line-aa", "--fine-textures", "--anisotropy", "16",
                           "--native-half", "--streaming", "--fence-probe"]
+            with self.assertRaisesRegex(ValueError, "full-detail reflections"):
+                t.main([*ultra_args, "--full-reflections"])
+            t.main([*ultra_args, "--learn-stalls"])
+            self.assertEqual(run.call_args.kwargs["env"]["LARP_MACOS_HITCH_REPLAY"], "1")
+            run.reset_mock()
+            binary.write_bytes(binary.read_bytes() + b" LARP_FULL_REFLECTIONS macos-recent-depth-v1.txt")
+            pack = binary.parent/"shader-replace"
+            pack.mkdir()
             with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
                 t.main([*ultra_args, "--prewarm", "--parallel-render", "--pipeline-cache", "--full-reflections"])
             warm, launch = run.call_args_list
@@ -415,6 +423,7 @@ class Comparison(unittest.TestCase):
                 env = step.kwargs["env"]
                 self.assertLessEqual(metal.items(), env.items())
                 self.assertEqual(env["LARP_FULL_REFLECTIONS"], "1")
+                self.assertEqual(env["LARP_SHADER_REPLACE"], "Z:" + str(pack.resolve()).replace("/", "\\"))
                 self.assertEqual(env["LARP_P78_SPLIT"], "1")
                 self.assertEqual(env["LARP_SUBRENDER_WORKERS"], "5")
                 self.assertEqual(env["LARP_THIN_BOOST"], "highest")

@@ -431,12 +431,20 @@ def main(argv=None):
                 raise ValueError("Rebuild with hidden motion support before benchmarking.")
             if binary.find(b"VODKA_COMPARE_TRANSLATOR") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for in-process translator checks.")
+            if args.full_reflections and binary.find(b"LARP_FULL_REFLECTIONS") < 0:
+                raise ValueError("Rebuild the macdev executable for full-detail reflections.")
+            depth_replay = binary.find(b"macos-recent-depth-v1.txt") >= 0
             if args.arm64ec and binary.find(b"VODKA_ARM64EC") < 0:
                 raise ValueError("Rebuild the macdev executable with ARM64EC support first.")
             if history and binary.find(b"LARP_MACOS_DRAW_HISTORY") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for draw history support.")
             if args.mesh_prune and binary.find(b"LARP_MESH_DECLARED_PRUNE") < 0:
                 raise ValueError("Rebuild with ./start-macos.sh --setup for mesh pruning support.")
+        # Staging copies only the executable. Keep packaged replacements paired
+        # with it instead of picking up a different build from the checkout.
+        replacements = BINARY.parent / "shader-replace"
+        if replacements.is_dir():
+            overrides["LARP_SHADER_REPLACE"] = "Z:" + str(replacements.resolve()).replace("/", "\\")
         game = setup.resolve_game(saved["game"], interactive=False)
         fxc = setup.compiler(True)
         manifest = dict(binary=setup.digest(BINARY), game=str(game), game_hash=setup.GAME_HASH,
@@ -530,7 +538,7 @@ def main(argv=None):
             if args.learn_stalls:
                 env["LARP_MACOS_CACHED_DRAWS"] = "1"
                 if arm and args.streaming:
-                    env["LARP_MACOS_HITCH_REPLAY"] = "depth"
+                    env["LARP_MACOS_HITCH_REPLAY"] = "depth" if depth_replay else "1"
                 if arm and (args.render_mode in ("960p", "1008p", "1080p") or (args.render_mode == "native" and args.real_frames)):
                     env["LARP_MACOS_PREWARM"] = "traversal"
                 previous = max((p for p in home.glob("play-*.log") if p.is_file()), default=None)
