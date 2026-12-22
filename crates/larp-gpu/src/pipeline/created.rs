@@ -1395,6 +1395,42 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires a private pipeline history snapshot and expected.txt (key mesh pixel per line)"]
+    fn verify_stalled_draw_history() -> io::Result<()> {
+        let dir = std::path::PathBuf::from(std::env::var_os("VODKA_HISTORY_CHECK").unwrap());
+        let drawn = read_keys(&dir.join(DRAWN_FILE));
+        let expected = std::fs::read_to_string(dir.join("expected.txt"))?;
+        let mut missing = HashMap::new();
+        let mut hashes = HashSet::new();
+        for line in expected.lines() {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let &[key, mesh, pixel] = fields.as_slice() else { panic!("expected key mesh pixel") };
+            assert!(drawn.contains(key));
+            assert!(missing.insert(key, [mesh, pixel]).is_none());
+            hashes.extend([mesh, pixel]);
+        }
+        assert!(!missing.is_empty());
+        let open = |name| std::fs::File::open(dir.join(name)).map(BufReader::new);
+        let (stored, bytes) = parse_shaders(open(SHADERS_FILE)?, Some(&hashes))?;
+        assert_eq!(bytes, dir.join(SHADERS_FILE).metadata()?.len());
+        assert_eq!(stored.len(), hashes.len());
+        let count = missing.len();
+        let bytes = visit_records(open(FILE)?, TAG, |record| {
+            if record.shaders.iter().all(|(_, hash)| hashes.contains(hash.as_str()))
+                && let Some([mesh, pixel]) = missing.remove(record.key().as_str())
+            {
+                assert!(record.graphics().is_some());
+                assert_eq!(record.shaders, [("mesh", mesh.to_owned()), ("pixel", pixel.to_owned())]);
+            }
+            true
+        })?;
+        assert_eq!(bytes, dir.join(FILE).metadata()?.len());
+        assert!(missing.is_empty(), "unavailable: {missing:?}");
+        println!("Verified {count} exact graphics records and {} shader containers", stored.len());
+        Ok(())
+    }
+
+    #[test]
     fn saving_indexes_the_same_complete_shaders_as_replay() {
         for (count, len) in [(2, 8), (256, 2048)] {
             let mut bytes = SHADERS_TAG.to_vec();

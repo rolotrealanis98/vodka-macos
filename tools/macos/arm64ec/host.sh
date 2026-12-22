@@ -42,6 +42,11 @@ if [ "$profile" = test ]; then
         flags+="${flags:+ }$arg"
     done
     export CARGO_TARGET_ARM64EC_PC_WINDOWS_MSVC_RUSTFLAGS="$flags"
+    if [ -n "${VODKA_HISTORY_CHECK:-}" ]; then
+        cargo test --offline --locked --target arm64ec-pc-windows-msvc --lib \
+            -p larp-gpu verify_stalled_draw_history -- --ignored --nocapture
+        exit
+    fi
     cargo test --offline --locked --target arm64ec-pc-windows-msvc --lib \
         -p larp-loader after_thunk_preserves_nested_arguments_returns_and_cookies -- --test-threads=1
     cargo test --offline --locked --target arm64ec-pc-windows-msvc --lib \
