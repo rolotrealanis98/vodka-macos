@@ -261,7 +261,7 @@ def main(argv=None):
     parser.add_argument("--arm64ec", action="store_true",
                         help="use native batch operations in an isolated CrossArch profile")
     parser.add_argument("--native-host", action="store_true",
-                        help="test the ARM64EC executable in an isolated CrossArch comparison")
+                        help="use the ARM64EC executable in a separate CrossArch prefix; play requires a package")
     parser.add_argument("--native-package", type=Path,
                         help="use a checksummed ARM64EC build directory with --native-host")
     parser.add_argument("--motion", choices=("control", "candidate"),
@@ -271,8 +271,9 @@ def main(argv=None):
     if args.native_package and not args.native_host:
         parser.error("--native-package requires --native-host")
     if args.native_host:
-        if args.translator != CROSS or args.arm64ec or not (args.run or args.prepare_only):
-            parser.error("--native-host needs CrossArch --run or --prepare-only without the helper DLL")
+        if (args.translator != CROSS or args.arm64ec or args.verified_renderer
+                or not (args.run or args.prepare_only or (args.play and args.native_package))):
+            parser.error("--native-host needs CrossArch --run, --prepare-only or packaged --play without the helper DLL")
         binary_path = NATIVE_HOST
         if args.native_package:
             folder = args.native_package.expanduser().resolve()
@@ -618,7 +619,10 @@ def main(argv=None):
             env["LARP_LAZY_PIPELINES"] = "0"
             if arm and exact_preload and not args.verified_renderer:
                 try:
-                    logs = sorted(home.glob("play-*.log"), reverse=True)[:8]
+                    logs = list(home.glob("play-*.log"))
+                    if args.native_host:
+                        logs.extend((base/".play"/CROSS).glob("play-*.log"))
+                    logs = sorted(logs, key=lambda p: p.name, reverse=True)[:8]
                     keys = session_report.stalled_draws(logs, home/"cache"/f"d3dmetal-{version}"/"pipelines")
                     if keys:
                         env["LARP_MACOS_EXACT_DRAWS"] = ",".join(keys)

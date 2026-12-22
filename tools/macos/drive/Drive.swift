@@ -11,7 +11,9 @@ let rollback = hub.appendingPathComponent("builds/vodka/750ac18a/vodka.exe")
 let profiles = home.appendingPathComponent(".cache/vodka-macos/profiles")
 let studio = files.fileExists(atPath:profiles.appendingPathComponent("m5-play/launcher.json").path)
 let profile = profiles.appendingPathComponent(studio ? "m5-play" : "crossarch-ultra")
-let playHome = profile.appendingPathComponent("translator-comparison/.play/crossarch")
+let nativePackage = profile.appendingPathComponent("native-host")
+let hasNativePackage = files.fileExists(atPath:nativePackage.path)
+let playHome = profile.appendingPathComponent("translator-comparison/.play/" + (hasNativePackage ? "crossarch-native" : "crossarch"))
 let wine16 = root.appendingPathComponent("target/macos/wine16/MetalSharp-Wine.app")
 let wine17 = root.appendingPathComponent("target/macos/wine17/MetalSharp-Wine.app")
 let wine = files.isExecutableFile(atPath:wine16.appendingPathComponent("Contents/MacOS/wine").path) ? wine16 : wine17
@@ -191,6 +193,11 @@ struct Configuration: Codable, Equatable {
 }
 
 func command(_ args: [String], directory: URL = root) -> Process {
+    var args = args
+    if hasNativePackage && !args.contains("--verified-renderer")
+        && (args.contains("--play") || args.contains("--prepare-only")) {
+        args += ["--native-host", "--native-package", nativePackage.path]
+    }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
     p.currentDirectoryURL = directory
