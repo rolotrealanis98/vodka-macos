@@ -30,6 +30,38 @@ class Comparison(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 t.main([*args, "--native-host"])
 
+    def test_native_trial_replays_private_history_without_driver_blobs(self):
+        exe = self.root/"vodka.exe"
+        exe.write_bytes(b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0\x64\x86"
+                        b"ARM64EC host executable VODKA_COMPARE_TRANSLATOR LARP_MACOS_EXACT_DRAWS")
+        self.config.write_text(json.dumps({"game": "game", "gptk": "lib"}))
+        (self.root/"data").mkdir()
+        base = self.root/"translator-comparison"
+        prev = base/".play/crossarch"
+        cache = Path("cache/d3dmetal-4.0b4/pipelines")
+        (prev/cache).mkdir(parents=True)
+        key = "a"*32
+        (prev/cache/"drawn-pipelines.txt").write_text(key + "\n")
+        (prev/cache/"driver.bin").write_bytes(b"private")
+        (prev/"play-1.log").write_text(f"pipeline: stall on draw/dispatch ms=80 kind=graphics_depth key={key}\n")
+        with patch.object(t, "NATIVE_HOST", exe), patch("builtins.print"), \
+                patch.object(t.setup, "wine_path", return_value=self.wine), \
+                patch.object(t.setup, "resolve_game", return_value=self.root/"game"), \
+                patch.object(t.setup, "gptk_path", return_value=self.lib), \
+                patch.object(t.setup, "digest", return_value="digest"), \
+                patch.object(t.setup, "compiler", return_value=self.root/"fxc"), \
+                patch.object(t, "validate", return_value="4.0b4"), \
+                patch.object(t, "probe", return_value="passed"), patch.object(t.subprocess, "run") as run:
+            t.main(["crossarch", "--wine", "arm", "--run", "native", "--native-host", "--prewarm"])
+        home = base/"native/crossarch-native"
+        self.assertEqual(run.call_args_list[0].args[0][2], "prewarm")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["LARP_MACOS_EXACT_DRAWS"], key)
+        self.assertEqual(env["LARP_LAZY_PIPELINES"], "0")
+        self.assertEqual(env["WINEPREFIX"], str(home/"prefix"))
+        self.assertFalse((home/cache/"driver.bin").exists())
+        self.assertEqual((home/cache/"drawn-pipelines.txt").read_text(), key + "\n")
+
     @unittest.skipUnless(os.uname().sysname == "Darwin", "Darwin pressure bridge")
     def test_pressure_bridge_reads_host_and_cleans_up(self):
         env = {}

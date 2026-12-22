@@ -616,12 +616,13 @@ impl Pending {
                 &KEPT_FOR_DRAWS
             };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
-            if keep_preload && exact_draws().contains_key(self.key()) {
-                tracing::info!(key = %self.key(), success = made.is_some(),
-                    before_request = self.asked.load(Ordering::Relaxed) == u64::MAX,
-                    "pipelines: exact stalled draw compiled");
-            }
+            let success = made.is_some();
             let _ = self.made.set(made);
+            if !is_compute && exact_draws().contains_key(self.key()) {
+                tracing::info!(key = %self.key(), success, resident = success && keep_preload,
+                    before_request = self.asked.load(Ordering::Relaxed) == u64::MAX,
+                    "pipelines: exact stalled draw published");
+            }
             // Full fence before reading `DONE_WAITERS` in `notify_done` so a waiter
             // that increments `DONE_WAITERS` before re-checking `self.made.get()`
             // can never miss a wakeup.
@@ -1937,8 +1938,12 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             }
             Some(shared(p))
         });
+        let mut unavailable: HashSet<_> = exact_draws().keys().map(String::as_str).collect();
         let mut related_preloads = 0;
         let mut enqueue = |p: Arc<Pending>, variant: bool| {
+            if !unavailable.is_empty() {
+                unavailable.remove(p.key());
+            }
             if (lazy && variant) || drawn_keys.contains(p.key()) {
                 p.mark_preload_drawn();
                 drawn_marked += 1;
@@ -1956,6 +1961,9 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             queued += 1;
             if variant {
                 let q = shared(Pending::quad_of(&p));
+                if !unavailable.is_empty() {
+                    unavailable.remove(q.key());
+                }
                 if lazy || drawn_keys.contains(q.key()) {
                     q.mark_preload_drawn();
                     drawn_marked += 1;
@@ -1981,6 +1989,9 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                     && p.graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
                 enqueue(p, variant);
             }
+        }
+        for key in unavailable {
+            tracing::info!(key = %key, "pipelines: exact stalled draw unavailable in replay");
         }
         tracing::info!(
             listed = count,
@@ -2822,6 +2833,12 @@ fn enqueue(p: &Arc<Pending>, priority: u8) -> bool {
         }
         for work in Work::wake_targets(priority) {
             work.signal().notify_one();
+        }
+        drop(queue);
+        if new && priority == QUEUED && p.preload_tier() == TIER_DRAWN
+            && let Some(rank) = exact_draws().get(p.key())
+        {
+            tracing::info!(key = %p.key(), rank, "pipelines: exact stalled draw queued");
         }
         return new;
     }

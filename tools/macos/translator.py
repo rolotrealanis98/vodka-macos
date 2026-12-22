@@ -262,14 +262,27 @@ def main(argv=None):
                         help="use native batch operations in an isolated CrossArch profile")
     parser.add_argument("--native-host", action="store_true",
                         help="test the ARM64EC executable in an isolated CrossArch comparison")
+    parser.add_argument("--native-package", type=Path,
+                        help="use a checksummed ARM64EC build directory with --native-host")
     parser.add_argument("--motion", choices=("control", "candidate"),
                         help="hidden CrossArch route on a copied --run save; control disables band and layout reuse")
     args = parser.parse_args(argv)
     binary_path = BINARY
+    if args.native_package and not args.native_host:
+        parser.error("--native-package requires --native-host")
     if args.native_host:
         if args.translator != CROSS or args.arm64ec or not (args.run or args.prepare_only):
             parser.error("--native-host needs CrossArch --run or --prepare-only without the helper DLL")
         binary_path = NATIVE_HOST
+        if args.native_package:
+            folder = args.native_package.expanduser().resolve()
+            binary_path = folder/"vodka.exe"
+            package = json.loads((folder/"build.json").read_text())
+            files = [binary_path, *(p for p in (folder/"shader-replace").rglob("*") if p.is_file())]
+            if (package.get("arch") != "arm64ec" or len(files) < 2
+                    or {str(p.relative_to(folder)): setup.digest(p) for p in files} != package.get("sha256")):
+                raise ValueError("Native executable or paired shader package changed.")
+            session_report.shader_count(folder/"shader-replace")
     if args.verified_renderer:
         if not args.play or args.translator != CROSS or args.arm64ec:
             parser.error("Verified rollback requires CrossArch play")
@@ -410,7 +423,9 @@ def main(argv=None):
         overrides.update(VODKA_FSR4=args.fsr4, VODKA_FSR4_SRC=str(args.fsr4_src.expanduser().resolve()))
     if args.real_frames:
         overrides.update(LARP_FRAME_GENERATION="off", LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
-    if args.run and args.prewarm and not args.motion:
+    if args.native_host and args.run and args.prewarm:
+        overrides["LARP_LAZY_PIPELINES"] = "0"
+    elif args.run and args.prewarm and not args.motion:
         overrides.update(LARP_LAZY_PIPELINES="1", LARP_MACOS_OVERLAP_PREWARM="extended")
     if args.output != "720p":
         scale = (RENDER_SCALES[args.output][args.render_mode] if args.render_mode
@@ -514,8 +529,16 @@ def main(argv=None):
         else:
             pair = base/args.run
             cache = Path("cache")/f"d3dmetal-{version}"/"pipelines"
-            home = pair_home(pair, variant, manifest, seed,
-                             HOME/cache if args.prewarm and not args.motion else None)
+            source = HOME/cache if args.prewarm and not args.motion else None
+            if args.native_host and args.prewarm:
+                previous = base/".play"/CROSS
+                source = previous/cache
+                if exact_preload:
+                    keys = session_report.stalled_draws(sorted(previous.glob("play-*.log"), reverse=True)[:8], source)
+                    if keys:
+                        overrides["LARP_MACOS_EXACT_DRAWS"] = ",".join(keys)
+                        manifest["settings"].update(overrides)
+            home = pair_home(pair, variant, manifest, seed, source)
     else:
         home = base/".probes"/args.translator
 
@@ -524,8 +547,11 @@ def main(argv=None):
     env = settings(home, args.translator, setup.runtime(wine, lib, home=home), lib)
     env.update(overrides)
     if args.motion:
-        bench = HOME/("motion16-native" if args.native_host else "motion16")
-        (bench/cache).mkdir(parents=True, exist_ok=True)
+        bench = home if args.native_host else HOME/"motion16"
+        if args.native_host and args.prewarm and not (bench/cache).exists():
+            shutil.copytree(pair/"history", bench/cache)
+        else:
+            (bench/cache).mkdir(parents=True, exist_ok=True)
         env.update(LARP_MACOS_MOTION=args.motion, WINEPREFIX=str(bench/"prefix"),
                    LARP_TEST_WINEPREFIX=str(bench/"prefix"),
                    LARP_CACHE_DIR="Z:" + str((bench/cache).parent).replace("/", "\\"))
@@ -633,7 +659,8 @@ def main(argv=None):
             shutil.copytree(pair/"history", home/cache)
             print("Preparing compute and previously drawn graphics pipelines.", flush=True)
             with (home/"prepare.log").open("xb") as stream:
-                subprocess.run(["sh", "tools/macos/vodka.sh", "prewarm-balanced", str(game.parent)],
+                mode = "prewarm" if args.native_host else "prewarm-balanced"
+                subprocess.run(["sh", "tools/macos/vodka.sh", mode, str(game.parent)],
                                env=env, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, check=True)
             (home/"prepared.ok").touch()
         elif args.prewarm:
