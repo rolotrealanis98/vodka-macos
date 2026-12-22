@@ -422,6 +422,10 @@ struct Lanes {
     burst_threshold: Option<usize>,
     /// Threads currently waiting on `Scheduler::finished` (`queue` full / `close_lane`).
     finished_waiters: usize,
+    /// Count ordinary admissions between deadline boosts. Zero disables
+    /// boosting; the ordinary virtual clock remains authoritative.
+    barrier_interval: usize,
+    ordinary_starts: usize,
 }
 
 /// A queue's requests in the scheduler.
@@ -577,6 +581,9 @@ fn scheduler() -> Option<&'static Scheduler> {
                 busy_primaries: 0,
                 burst_threshold: None,
                 finished_waiters: 0,
+                barrier_interval: if larp_core::host::on_macos()
+                    && std::env::var("LARP_MACOS_STREAMING").as_deref() == Ok("1") { 8 } else { 0 },
+                ordinary_starts: 0,
             }),
             work: Condvar::new(),
             finished: Condvar::new(),
@@ -858,6 +865,24 @@ impl Lanes {
             }
             id
         };
+        // Expedite the final high-priority read before a submitted status.
+        // Never cut ahead of a staging-blocked winner, a capped lane, or a
+        // running predecessor. Every start still pays its full virtual cost.
+        let boost = if self.barrier_interval != 0 && self.ordinary_starts >= self.barrier_interval
+            && can_bypass && id == winner
+        {
+            self.lanes.iter().filter_map(|(&candidate, lane)| {
+                let (seq, request, ..) = lane.reads.front()?;
+                let (barrier, _) = lane.statuses.front()?;
+                (lane.class >= 2 && *seq < *barrier && lane.running.is_empty()
+                    && lane.reads.get(1).is_none_or(|next| next.0 > *barrier)
+                    && fits(staging_bytes(request))).then_some((*barrier, candidate))
+            }).min().map(|(_, lane)| lane)
+        } else {
+            None
+        };
+        let id = boost.unwrap_or(id);
+        self.ordinary_starts = if boost.is_some() { 0 } else { self.ordinary_starts.saturating_add(1) };
         let lane = self.lanes.get_mut(&id)?;
         let class = lane.class;
         let (seq, request, queued, into) = lane.reads.pop_front()?;
@@ -1930,6 +1955,8 @@ mod queue_tests {
             busy_primaries: 0,
             burst_threshold: Some(4),
             finished_waiters: 0,
+            barrier_interval: 0,
+            ordinary_starts: 0,
         }
     }
 
@@ -2079,6 +2106,35 @@ mod queue_tests {
             .unsubmitted
             .push(Command::Read(QueuedRequest::new(test_req(source_size, ZLIB)), None));
         lanes.submit(id);
+    }
+
+    #[test]
+    fn barrier_boost_is_bounded_and_respects_blocked_winners() {
+        for capped in [false, true] {
+            let mut lanes = test_lanes(16 << 20);
+            lanes.barrier_interval = 8;
+            lanes.ordinary_starts = 8;
+            lanes.lanes.insert(1, Lane::new(0, 8));
+            lanes.lanes.insert(2, Lane::new(3, 8));
+            push_read(&mut lanes, 1, 4096);
+            push_read(&mut lanes, 2, 4096);
+            if capped {
+                lanes.lanes.get_mut(&1).unwrap().bypasses = MAX_HOL_BYPASS;
+            }
+            let array = Instance::create(
+                Object::new("dstorage status array", &STATUS_VTABLE),
+                StatusArray { entries: Box::new([AtomicI32::new(E_PENDING)]) },
+            ).cast();
+            let status = Status { array, index: 0, submitted: Stamp::now() };
+            lanes.lanes.get_mut(&2).unwrap().unsubmitted.push(Command::Status(status));
+            lanes.submit(2);
+            let first = lanes.start().unwrap();
+            assert_eq!(first.lane, if capped { 1 } else { 2 });
+            if !capped {
+                assert_eq!(lanes.ordinary_starts, 0);
+            }
+            lanes.finish(&first, Ok(()));
+        }
     }
 
     #[test]

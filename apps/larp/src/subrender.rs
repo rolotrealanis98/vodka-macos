@@ -651,6 +651,7 @@ mod tests {
         assert_eq!(target_of(SITE_LIGHT_48), 0x0036_9A50);
         assert_eq!(target_of(SITE_LIGHT_49), 0x0036_9A50);
         assert_eq!(target_of(SITE_LIGHT_49B), 0x0329_8510);
+        assert_eq!(target_of(SITE_LIGHT_62EB), REFLECTION_LIGHTING_RVA);
         assert_eq!(target_of(SITE_LIGHT_63B4), 0x052D_22E0);
         assert_eq!(target_of(SITE_LIGHT_4E), 0x0036_9A50);
         assert_eq!(target_of(SITE_P11_58), 0x0036_9A50);
@@ -2270,6 +2271,7 @@ const SITE_LIGHT_47: CallSitePatch = CallSitePatch { name: "light_at_47", rva: 0
 const SITE_LIGHT_48: CallSitePatch = CallSitePatch { name: "light_at_48", rva: 0x015B_5C14, expected: [0xE8, 0x37, 0x3E, 0xDB, 0xFE] };
 const SITE_LIGHT_49: CallSitePatch = CallSitePatch { name: "light_at_49", rva: 0x015B_5C66, expected: [0xE8, 0xE5, 0x3D, 0xDB, 0xFE] };
 const SITE_LIGHT_49B: CallSitePatch = CallSitePatch { name: "light_at_49b", rva: 0x015B_6207, expected: [0xE8, 0x04, 0x23, 0xCE, 0x01] };
+const SITE_LIGHT_62EB: CallSitePatch = CallSitePatch { name: "light_at_62eb", rva: 0x015B_62EB, expected: [0xE8, 0x30, 0x40, 0xFE, 0x01] };
 const SITE_LIGHT_63B4: CallSitePatch = CallSitePatch { name: "light_at_63b4", rva: 0x015B_63B4, expected: [0xE8, 0x27, 0xBF, 0xD1, 0x03] };
 const SITE_LIGHT_4E: CallSitePatch = CallSitePatch { name: "light_at_4e", rva: 0x015B_644A, expected: [0xE8, 0x01, 0x36, 0xDB, 0xFE] };
 
@@ -5124,6 +5126,19 @@ extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usize) -> u64 {
     f(a, b, c, d)
 }
 
+// VODKA #5123 (Baboi2). Without an on-screen mirror, B skips 49b and
+// could rewrite shared reflection bindings before A/A2 finishes its setter.
+const REFLECTION_LIGHTING_RVA: usize = 0x0359_A320;
+extern "system" fn light_at_62eb() -> u64 {
+    if TLS_LIGHT_ROLE.with(Cell::get) == 2 {
+        light_wait_past_46();
+    }
+    // SAFETY: the call site verifies the original no-argument target.
+    let f: extern "system" fn() -> u64 =
+        unsafe { std::mem::transmute(LPT_BASE.load(Ordering::Relaxed) + REFLECTION_LIGHTING_RVA) };
+    f()
+}
+
 /// Replaces `0x15b644a: call 0x369a50` (`Marker 0x4e`). In 2-way mode, Part B
 /// waits for `PART_A_DONE`; in 3/4-way mode, Part C syncs at `0x15b63b4` via
 /// `LARP_LIGHTING_3WAY_SYNC` (default `past46`).
@@ -6069,6 +6084,7 @@ fn install_lpt_scheduler(blake3_hex: &str, s: &Subrender, base: usize, threads: 
                             (SITE_LIGHT_47, call(light_at_47 as *const () as usize)),
                             (SITE_LIGHT_49, jump(larp_light_at_49 as *const () as usize)),
                             (SITE_LIGHT_49B, call(light_at_49b as *const () as usize)),
+                            (SITE_LIGHT_62EB, call(light_at_62eb as *const () as usize)),
                             (SITE_LIGHT_4E, call(light_at_4e as *const () as usize)),
                         ],
                     )

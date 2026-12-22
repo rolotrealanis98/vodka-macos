@@ -15913,6 +15913,11 @@ impl Meter {
             let hitches = |limit| recent.iter().filter(|&&us| us > limit).count() as u64;
             if self.motion.is_none() {
                 let [kept_hits, shown_hits, misses, retained, evicted] = crate::mips::take_reuse_counts();
+                // Emit each interval once. The launcher aggregates the slowest
+                // 1% over the session rather than averaging window percentiles.
+                if generated == 0 && !recent.is_empty() {
+                    tracing::info!(interval_us = ?recent, "macOS real frame samples");
+                }
                 tracing::info!(
                     kept_bytes = crate::mips::kept_bytes(), kept_hits, shown_hits, misses, retained, evicted,
                     "macOS texture reuse"

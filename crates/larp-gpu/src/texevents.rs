@@ -1135,10 +1135,10 @@ impl Late {
 /// other reader (a drain then waits for it) or of no use any more.
 /// `by_drain`: a drain reads what the texture thread has not reached; the
 /// texture thread leaves an upload over the upload bound to the drain.
-fn read_late(late: &Late, by_drain: bool) {
+fn read_late(late: &Late, by_drain: bool, wait: bool) {
     {
         let mut state = late.state();
-        while by_drain && matches!(*state, Bytes::Reading) {
+        while wait && matches!(*state, Bytes::Reading) {
             state = late.settled.wait(state).unwrap_or_else(|e| e.into_inner());
         }
         if !matches!(*state, Bytes::Waiting) {
@@ -1188,11 +1188,11 @@ fn read_late(late: &Late, by_drain: bool) {
                 if !by_drain {
                     q.bytes += f.total;
                 }
-                cut
+                (cut, q.epoch)
             },
         )
     });
-    let (Some(f), Some((buffer, offset, at))) = (footprints, memory) else {
+    let (Some(f), Some(((buffer, offset, at), epoch))) = (footprints, memory) else {
         // No upload memory: the drain's turn, which goes without the copy.
         settle(if by_drain { Bytes::Read(None, 0) } else { Bytes::Waiting });
         return;
@@ -1208,6 +1208,13 @@ fn read_late(late: &Late, by_drain: bool) {
     let counted = if by_drain { 0 } else { f.total };
     if !settle(Bytes::Read(detiled.then_some((buffer, offset)), counted)) {
         // Released while it was read: the bytes may be anything.
+        if counted != 0 {
+            with_queue(|q| {
+                if epoch == q.epoch {
+                    q.bytes = q.bytes.saturating_sub(counted);
+                }
+            });
+        }
         add(READ_RELEASED, 1);
         return;
     }
@@ -1244,28 +1251,38 @@ fn read_late(late: &Late, by_drain: bool) {
     }
 }
 
-/// Hands `late` to the texture thread, started at the first one. Without
-/// the thread the drain reads it.
+// SplitMix64 finalizer (VODKA f95c0ab0). Aligned addresses have very
+// little entropy in their low bits. The same address always has one FIFO.
+fn texture_shard(address: u64, workers: usize) -> usize {
+    let x = (address ^ (address >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    (x ^ (x >> 31)) as usize % workers
+}
+
 fn send_late(late: &Arc<Late>) {
-    static THREAD: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Arc<Late>>>>> = OnceLock::new();
-    let thread = THREAD.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
-        let work = move || {
-            crate::host::frame_thread();
-            for late in receive {
-                read_late(&late, false);
-            }
-        };
-        match std::thread::Builder::new().name("larp-textures".into()).spawn(work) {
-            Ok(_) => Some(Mutex::new(send)),
-            Err(e) => {
-                tracing::warn!("texture events: no texture thread, the drains read the textures' bytes: {e}");
-                None
+    static THREADS: OnceLock<Vec<std::sync::mpsc::Sender<Arc<Late>>>> = OnceLock::new();
+    let threads = THREADS.get_or_init(|| {
+        let count = if crate::perf_flags::macos_streaming() { 4 } else { 1 };
+        let mut readers = Vec::new();
+        for i in 0..count {
+            let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
+            let work = move || {
+                crate::host::frame_thread();
+                for late in receive {
+                    read_late(&late, false, false);
+                }
+            };
+            match std::thread::Builder::new().name(format!("larp-textures-{i}")).spawn(work) {
+                Ok(_) => readers.push(send),
+                Err(e) => tracing::warn!("texture reader {i} unavailable: {e}"),
             }
         }
+        tracing::info!(workers = readers.len(), "texture readers started");
+        readers
     });
-    if let Some(send) = thread {
-        let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(late.clone());
+    // Failed sends stay Waiting for the drain, just like failed spawns.
+    if !threads.is_empty() {
+        let _ = threads[texture_shard(late.address, threads.len())].send(late.clone());
     }
 }
 
@@ -1288,6 +1305,7 @@ struct Queue {
     unbind: Vec<(u64, Arc<Hosted>)>,
     /// Upload bytes waiting.
     bytes: u64,
+    epoch: u64,
     arena: Option<Arena>,
     /// Arenas made and not cut from yet, for the next that is short of room
     /// (`LARP_UPLOAD_ARENA_SHARED`, [`upload_then`]).
@@ -4436,6 +4454,7 @@ pub(crate) fn take() -> Option<Drained> {
                 return Ok(None);
             }
             q.bytes = 0;
+            q.epoch = q.epoch.wrapping_add(1);
             Ok(Some((
                 std::mem::take(&mut q.uploads),
                 std::mem::take(&mut q.mirrors),
@@ -4446,8 +4465,19 @@ pub(crate) fn take() -> Option<Drained> {
         match taken {
             Ok(taken) => break taken?,
             Err(unread) => {
+                // Help other addresses while readers work. Only the first
+                // pending read per address may move ahead of a blocked one.
+                // Keep the original ordered publication and release barrier.
+                if unread.len() > 1 && crate::perf_flags::macos_streaming() {
+                    let mut seen = std::collections::HashSet::new();
+                    for late in &unread {
+                        if seen.insert(late.address) {
+                            read_late(late, true, false);
+                        }
+                    }
+                }
                 for late in &unread {
-                    read_late(late, true);
+                    read_late(late, true, true);
                 }
             }
         }
