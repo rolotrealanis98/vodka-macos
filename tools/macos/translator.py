@@ -243,7 +243,7 @@ def main(argv=None):
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
-    parser.add_argument("--draw-distance", type=int, choices=(100, 125, 150),
+    parser.add_argument("--draw-distance", type=int, choices=(50, 60, 70, 80, 90, 100, 125, 150),
                         help="object and grass detail distance as a percentage of the title default")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
     parser.add_argument("--reflection-trial", action="store_true", help="isolated x64 native 1440p or Series X 4K full-reflection trial")
@@ -331,11 +331,14 @@ def main(argv=None):
         parser.error("Benchmark profiles require --motion at native 1080p")
     midpoint = args.output in MIDPOINTS
     if midpoint and not (args.console == "series-x" and args.render_mode == "native"
-                         and (args.motion or args.output == "1620p")):
-        parser.error("Intermediate sizes require Series X native rendering; play supports 1620p")
-    if args.motion and (args.translator != CROSS or not args.run or not (args.real_frames or midpoint)
+                         and (args.motion or args.output in ("1512p", "1620p"))):
+        parser.error("Intermediate sizes require Series X native rendering; play supports 1512p or 1620p")
+    series_x_qhd = args.console == "series-x" and args.output == "1440p" and args.render_mode == "native"
+    hd_fg = args.console == "series-s" and args.output == "1080p" and args.render_mode in (
+        "quality", "900p", "960p", "1008p", "1080p")
+    if args.motion and (args.translator != CROSS or not args.run or not (args.real_frames or midpoint or hd_fg or series_x_qhd)
                         or args.fullscreen or args.arm64ec or not args.streaming or args.hud == "metal"):
-        parser.error("--motion needs windowed crossarch --run, --streaming and --real-frames")
+        parser.error("--motion needs windowed crossarch --run, --streaming and a supported real or generated mode")
     if args.arm64ec:
         if args.translator != CROSS or not (args.play or args.run or args.prepare_only):
             parser.error("--arm64ec requires crossarch with --play, --run or --prepare-only")
@@ -349,13 +352,13 @@ def main(argv=None):
         parser.error("native 4K requires Series X")
     if args.reflection_trial:
         if (args.translator != CROSS or args.verified_renderer or args.native_host or args.arm64ec
-                or not (args.play or args.prepare_only or args.check or args.motion or (midpoint and args.probe)) or not args.full_reflections
+                or not (args.play or args.prepare_only or args.check or args.motion or ((midpoint or series_x_qhd) and args.probe)) or not args.full_reflections
                 or args.output not in ("1440p", "4k", *MIDPOINTS) or args.render_mode != "native"):
             parser.error("--reflection-trial requires CrossArch, full reflections and native 1440p or Series X native 4K")
         variant = "crossarch-reflections"
         # The pinned reflection renderer predates these output choices.
         if not args.validate_options and not (midpoint and args.motion):
-            binary_path = reflection_trial(midpoint)
+            binary_path = reflection_trial(midpoint or series_x_qhd)
     if args.console == "series-x":
         if not args.reflection_trial:
             parser.error("Series X comparison requires --reflection-trial")
@@ -373,8 +376,8 @@ def main(argv=None):
         parser.error("--learn-stalls requires selective --play without --prewarm")
     if args.output == "1440p" and not args.render_mode:
         parser.error("--output 1440p requires --render-mode 960p, 1080p or native")
-    if args.output == "1440p" and args.render_mode == "native" and not args.real_frames:
-        parser.error("native 1440p requires --real-frames")
+    if args.output == "1440p" and args.render_mode == "native" and not (args.real_frames or series_x_qhd):
+        parser.error("Series S native 1440p requires --real-frames")
     if args.render_mode and args.render_mode not in RENDER_SCALES.get(args.output, {}):
         parser.error("unsupported render mode for this output size")
     if args.prewarm and not (args.play or args.run):
@@ -509,7 +512,7 @@ def main(argv=None):
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
     if args.render_mode == "native" and args.output in ("1440p", "4k", *MIDPOINTS):
         overrides["LARP_UPSCALER"] = "dlss"
-    if (native_4k or midpoint) and not args.real_frames:
+    if (native_4k or midpoint or series_x_qhd or hd_fg) and not args.real_frames:
         overrides.update(LARP_MVFG_FALLBACK="0", LARP_PANEL_SCALE="75")
     if args.render_mode in ("960p", "1008p", "1080p"):
         overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
