@@ -471,6 +471,28 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(profile[key], clean[key])
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--output", "1440p", "--render-mode", "native"])
+            qhd = [*args, "--output", "1440p", "--render-mode", "native", "--real-frames",
+                   "--fps", "60", "--fullscreen", "--prewarm"]
+            with patch.object(t.setup, "main_display_size", return_value=(1728, 1117)):
+                t.main(qhd)
+            env = run.call_args.kwargs["env"]
+            self.assertEqual(env["LARP_RESOLUTION"], "2560x1440")
+            self.assertEqual(env["LARP_UPSCALER_SCALE"], "1.0")
+            self.assertEqual(env["LARP_UPSCALER"], "dlss")
+            self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
+            self.assertEqual(env["VODKA_RETINA"], "Y")
+            trial = self.root/"trial"/"vodka.exe"
+            trial.parent.mkdir()
+            (trial.parent/"shader-replace").mkdir()
+            trial.write_bytes(binary.read_bytes() + b" LARP_FULL_REFLECTIONS")
+            with patch.object(t, "reflection_trial", return_value=trial):
+                t.main([*qhd, "--reflection-trial", "--full-reflections"])
+            grid = run.call_args.kwargs["env"]
+            self.assertEqual(grid["LARP_FULL_REFLECTIONS"], "1")
+            self.assertEqual(grid["LARP_DATA_DIR"], env["LARP_DATA_DIR"])
+            self.assertNotEqual(grid["WINEPREFIX"], env["WINEPREFIX"])
+            self.assertTrue(grid["LARP_SHADER_REPLACE"].endswith(r"trial\shader-replace"))
+            self.assertEqual((Path(grid["VODKA_COMPARE_BIN"])/"vodka.exe").read_bytes(), trial.read_bytes())
             self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--render-mode", "ultra-quality"])

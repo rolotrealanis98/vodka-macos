@@ -25,7 +25,7 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
              "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native",
-             "Performance Ultra", "MetalFX 4K"]
+             "Performance Ultra", "MetalFX 4K", "Native 1440p", "1440p · Reflection trial"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -85,13 +85,15 @@ struct Configuration: Codable, Equatable {
     static let fineOutput = "1008p → 1080p"
     static let fullOutput = "MetalFX · 1080p"
     static let ultraHD = "1080p → 4K"
-    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, fastOutput]
+    static let nativeQHD = "Native 1440p"
+    static let outputs = ["Native", nativeQHD, "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, fastOutput]
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
-        if preset == 25 {
+        if (25...27).contains(preset) {
             self = Configuration(24)
-            output = Self.ultraHD
+            output = preset == 25 ? Self.ultraHD : Self.nativeQHD
+            fullReflections = preset == 27
             fps = 60
             return
         }
@@ -131,8 +133,9 @@ struct Configuration: Codable, Equatable {
 
     var preset: Int? { (1...names.count).first { self == Configuration($0) } }
     var title: String { preset.map { names[$0-1] } ?? "Custom" }
-    var native: Bool { output == "Native" }
+    var native: Bool { output == "Native" || output == Self.nativeQHD }
     var outputSize: String {
+        if output == Self.nativeQHD { return "1440p" }
         if output == Self.ultraHD { return "4k" }
         return native || [Self.performanceOutput, Self.fastOutput, Self.fineOutput, Self.fullOutput].contains(output) ? "1080p" : "1440p"
     }
@@ -144,6 +147,7 @@ struct Configuration: Codable, Equatable {
     }
     var supportsJitter: Bool { renderMode == "1080p" && outputSize == "1440p" }
     func resolution(tall: Bool) -> String {
+        if output == Self.nativeQHD { return "2560 × 1440 native" }
         if output == Self.ultraHD { return "1920 × 1088  →  3840 × 2160" }
         if tall {
             if native { return "1920 × 1200 native" }
@@ -158,10 +162,12 @@ struct Configuration: Codable, Equatable {
     }
     var generated: Bool { !native && frames && diagnostics == "Off" }
     func summary(tall: Bool) -> String {
+        if output == Self.nativeQHD { return fullReflections ? "1440p  ·  Full reflections  ·  Real frames" : "1440p  ·  Native  ·  Real frames" }
         let mode = !native && outputSize != "1440p" ? "MetalFX" : output
         return "\(displaySize(tall: tall))  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
     }
     func displaySize(tall: Bool) -> String {
+        if output == Self.nativeQHD { return "1440p" }
         if output == Self.ultraHD { return "4K" }
         return tall ? (outputSize == "1080p" ? "1200p" : "1600p") : outputSize
     }
@@ -180,7 +186,10 @@ struct Configuration: Codable, Equatable {
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
         if let anisotropy { a += ["--anisotropy",String(anisotropy)] }
-        if options.verified == true && action == "--play" { a.append("--verified-renderer") }
+        if output == Self.nativeQHD && fullReflections && options.verified == true {
+            a += ["--reflection-trial", "--full-reflections"]
+        }
+        else if options.verified == true && action == "--play" { a.append("--verified-renderer") }
         else if fullReflections { a.append("--full-reflections") }
         if streaming { a.append("--streaming") }
         if nativeHalf { a.append("--native-half") }
@@ -204,7 +213,7 @@ struct Configuration: Codable, Equatable {
 
 func command(_ args: [String], directory: URL = root) -> Process {
     var args = args
-    if hasNativePackage && !args.contains("--verified-renderer")
+    if hasNativePackage && !args.contains("--verified-renderer") && !args.contains("--reflection-trial")
         && (args.contains("--play") || args.contains("--prepare-only")) {
         args += ["--native-host", "--native-package", nativePackage.path]
     }

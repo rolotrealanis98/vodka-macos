@@ -24,7 +24,7 @@ OUTPUT_SIZES = {**setup.OUTPUT_SIZES, "1440p": "2560x1440"}
 RENDER_SCALES = {
     "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889",
               "1008p": "0.93333333", "1080p": "1.0"},
-    "1440p": {"960p": "0.66666667", "1080p": "0.75"},
+    "1440p": {"960p": "0.66666667", "1080p": "0.75", "native": "1.0"},
     "4k": {"1080p": "0.5"},  # 1920x1088 on the renderer's 16-pixel tile grid.
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
@@ -44,7 +44,25 @@ SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
                 VODKA_PROFILE=PROFILE, MTL_HUD_ENABLED="0")
 
 
+def reflection_trial():
+    folder = ROOT.parent/"builds/vodka/ca8c4c3a"
+    manifest = folder/"build.json"
+    if setup.digest(manifest) != "6c56f55d6654af1d03a07c64526ee109459b9c5cf8b4723c4cf957728b2ec189":
+        raise ValueError("Reflection trial manifest changed.")
+    package = json.loads(manifest.read_text())
+    exe = folder/"vodka.exe"
+    pack = folder/"shader-replace"
+    if (setup.digest(exe) != package["sha256"] or
+            {str(p.relative_to(folder)): setup.digest(p) for p in pack.rglob("*") if p.is_file()} != package["files"]):
+        raise ValueError("Reflection trial executable or matching shaders changed.")
+    print(f"Reflection trial: x64 ca8c4c3a, {session_report.shader_count(pack)} active shaders per layout.", flush=True)
+    return exe
+
+
 def fullscreen_output(output, scale, display):
+    # Series S native pools cover 2560x1440 but not 2560x1600.
+    if output == "2560x1440" and float(scale) == 1:
+        return output, scale
     # Wine reports the 16:10 area below the camera housing on notched Macs.
     # Match that rectangle using supported game modes, not a stretched window.
     if setup.display_output(*display) not in ("3024x1964", "3456x2234", "1920x1200"):
@@ -203,7 +221,7 @@ def main(argv=None):
     parser.add_argument("--wine", help="Wine root, bin/wine, MetalSharp Wine or CrossOver application")
     parser.add_argument("--gptk", help="GPTK 4 beta 4 redist/lib or containing directory")
     parser.add_argument("--output", choices=tuple(OUTPUT_SIZES), default="720p",
-                        help="Series S output size (1440p requires --render-mode 960p or 1080p)")
+                        help="Series S output size (1440p requires --render-mode 960p, 1080p or native)")
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
                         help="select the internal render scale for 1080p, 1440p or 4k output")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
@@ -215,6 +233,7 @@ def main(argv=None):
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
+    parser.add_argument("--reflection-trial", action="store_true", help="isolated x64 native 1440p full-reflection trial")
     parser.add_argument("--validate-options", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--benchmark-profile", choices=("city", "night", "rain", "water"),
                         help="use a matching private snapshot from benchmark-seeds with --motion")
@@ -308,6 +327,14 @@ def main(argv=None):
     variant = "crossarch-ec" if args.arm64ec else args.translator
     if args.native_host:
         variant = "crossarch-native"
+    if args.reflection_trial:
+        if (args.translator != CROSS or args.verified_renderer or args.native_host or args.arm64ec
+                or not (args.play or args.prepare_only or args.check) or not args.full_reflections
+                or args.output != "1440p" or args.render_mode != "native" or not args.real_frames):
+            parser.error("--reflection-trial requires CrossArch native 1440p, full reflections and real frames")
+        variant = "crossarch-reflections"
+        if not args.validate_options:
+            binary_path = reflection_trial()
     if args.motion:
         variant += "-" + args.motion
     if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
@@ -320,7 +347,9 @@ def main(argv=None):
     if args.learn_stalls and (not args.play or args.prewarm):
         parser.error("--learn-stalls requires selective --play without --prewarm")
     if args.output == "1440p" and not args.render_mode:
-        parser.error("--output 1440p requires --render-mode 960p or 1080p")
+        parser.error("--output 1440p requires --render-mode 960p, 1080p or native")
+    if args.output == "1440p" and args.render_mode == "native" and not args.real_frames:
+        parser.error("native 1440p requires --real-frames")
     if args.render_mode and args.render_mode not in RENDER_SCALES.get(args.output, {}):
         parser.error("unsupported render mode for this output size")
     if args.prewarm and not (args.play or args.run):
@@ -451,6 +480,8 @@ def main(argv=None):
             overrides["LARP_DLSS_JITTER"] = "negate"
     if args.render_mode == "1080p" and args.output == "1440p":
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
+    if args.render_mode == "native" and args.output == "1440p":
+        overrides["LARP_UPSCALER"] = "dlss"
     if args.render_mode in ("960p", "1008p", "1080p"):
         overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
         if not args.real_frames:
@@ -563,7 +594,8 @@ def main(argv=None):
     if arm and args.play:
         # Expose physical pixels on a 4K display running at 1920x1080 points.
         # Clear the persisted setting when returning to a lower output.
-        env["VODKA_RETINA"] = "Y" if args.output == "4k" else "N"
+        high_res = args.output == "4k" or (args.output == "1440p" and args.render_mode == "native")
+        env["VODKA_RETINA"] = "Y" if high_res else "N"
         print(f"Wine Retina mode: {env['VODKA_RETINA']}", flush=True)
         # Keep borderless windows under macOS Spaces. Explicitly clear the
         # immersive capture setting persisted by earlier single-display launches.

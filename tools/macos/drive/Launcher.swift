@@ -226,8 +226,9 @@ struct Launcher: View {
             Text("Keeps roads and angled surfaces clearer at a distance.")
                 .font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
             Divider()
-            setting("Full-detail reflections",$session.config.fullReflections)
-                .disabled(session.options.verified == true)
+            setting(config.output == Configuration.nativeQHD && session.options.verified == true
+                    ? "Full reflections · x64 trial" : "Full-detail reflections",$session.config.fullReflections)
+                .disabled(session.options.verified == true && config.output != Configuration.nativeQHD)
                 .help("Trace water and glass at full resolution without raising global illumination. May lower FPS.")
             setting("Fast GPU waits",$session.config.fence)
             setting("Parallel texture streaming",$session.config.streaming)
@@ -391,9 +392,11 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow"] {
-                model.tab = tab.hasPrefix("Graphics4K") ? "Graphics" : tab
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid"] {
+                model.tab = tab.hasPrefix("Graphics") ? "Graphics" : tab
                 if tab.hasPrefix("Graphics4K") { model.config = Configuration(25) }
+                if tab == "GraphicsQHD" { model.config = Configuration(26) }
+                if tab == "GraphicsGrid" { model.config = Configuration(27) }
                 let width:CGFloat = ["Graphics","Graphics4K","Usage"].contains(tab) ? 830 : 800
                 let height:CGFloat = width == 830 ? 620 : 600
                 let sample = Readiness(rows:[
@@ -488,6 +491,11 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let play = Configuration(16).arguments("--play",options:full)
             var rollbackOptions = full
             rollbackOptions.verified = true
+            let qhd = Configuration(26).arguments("--play",options:rollbackOptions)
+            precondition(qhd.contains("--verified-renderer") && qhd.contains("--real-frames"))
+            precondition(qhd.joined(separator:" ").contains("--output 1440p --render-mode native --fps 60"))
+            let grid = Configuration(27).arguments("--play",options:rollbackOptions)
+            precondition(grid.contains("--reflection-trial") && grid.contains("--full-reflections") && !grid.contains("--verified-renderer"))
             ultra.fullReflections = true
             let fallback = ultra.arguments("--play", options:rollbackOptions)
             precondition(fallback.contains("--verified-renderer") && !fallback.contains("--full-reflections"))
