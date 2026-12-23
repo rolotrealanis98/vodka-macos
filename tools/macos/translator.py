@@ -1,5 +1,6 @@
 """Compare x64 VODKA on two Wine hosts or play using a separate Wine prefix."""
 import argparse
+import hashlib
 import json
 import mmap
 import os
@@ -66,6 +67,16 @@ def reflection_trial(midpoint=False):
         raise ValueError("Reflection trial executable or matching shaders changed.")
     print(f"Reflection trial: x64 {revision}, {session_report.shader_count(pack)} active shaders per layout.", flush=True)
     return exe
+
+
+def lighting_pack():
+    folder = ROOT.parent/"builds/vodka/af9f0e27"
+    pack = folder/"shader-replace"
+    hashes = {str(p.relative_to(folder)): setup.digest(p) for p in pack.rglob("*") if p.is_file()}
+    if hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest() != (
+            "f05dfbe1e817cfc0883828fe5fa43eb7dc12b91819e9fbce97c7b8704666e9ce"):
+        raise ValueError("Lighting comparison package missing or changed.")
+    return pack
 
 
 def fullscreen_output(output, scale, display):
@@ -243,6 +254,7 @@ def main(argv=None):
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
+    parser.add_argument("--lighting-trial", action="store_true", help="one run with corrected material and shadow shaders")
     parser.add_argument("--draw-distance", type=int, choices=(50, 60, 70, 80, 90, 100, 125, 150),
                         help="object and grass detail distance as a percentage of the title default")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
@@ -391,6 +403,12 @@ def main(argv=None):
             parser.error("Choose a pipelines directory containing drawn-pipelines.txt")
     if args.run is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", args.run):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
+    if args.lighting_trial and not (args.console == "series-x" and (midpoint or series_x_qhd)
+                                    and (args.play or args.motion or args.check)):
+        parser.error("--lighting-trial requires a native Series X play, check or motion run")
+    trial_pack = lighting_pack() if args.lighting_trial and not args.validate_options else None
+    if trial_pack:
+        print("Lighting comparison: material curve and nine-sample shadow average (af9f0e27).", flush=True)
     if args.validate_options:
         if not args.check or args.play or args.run or args.prepare_only:
             parser.error("--validate-options requires --check")
@@ -567,7 +585,7 @@ def main(argv=None):
                 raise ValueError("Rebuild with ./start-macos.sh --setup for mesh pruning support.")
         # Staging copies only the executable. Keep packaged replacements paired
         # with it instead of picking up a different build from the checkout.
-        replacements = binary_path.parent / "shader-replace"
+        replacements = trial_pack or binary_path.parent / "shader-replace"
         if args.verified_renderer:
             # The verified control used translation only, even on wide heaps.
             replacements = HOME/"rollback-translated"

@@ -364,15 +364,10 @@ struct DriveReport: Decodable {
         }
         return playHome
     }
-    func openMods() {
-        let folder = gameFolder.appendingPathComponent("bin/mods")
-        do {
-            try files.createDirectory(at:folder,withIntermediateDirectories:true)
-            guard NSWorkspace.shared.open(folder) else { throw CocoaError(.fileReadUnknown) }
-        } catch {
-            failed = true
-            status = "Could not open the mods folder."
-        }
+    @Published var managingMods = false
+    @Published var compareLighting = false
+    var supportsLightingTrial: Bool {
+        config.seriesX && files.fileExists(atPath:hub.appendingPathComponent("builds/vodka/af9f0e27/shader-replace").path)
     }
     func saveProfile() {
         let alert = NSAlert()
@@ -440,6 +435,8 @@ struct DriveReport: Decodable {
             try Data().write(to: logFile, options: .atomic)
             let handle = try FileHandle(forWritingTo: logFile)
             var args = config.arguments(action, options:options)
+            let trial = action == "--play" && compareLighting && supportsLightingTrial
+            if trial { args.append("--lighting-trial") }
             if meshPrune { args.append("--mesh-prune") }
             let p = command(args)
             let quiet = p.arguments?.contains("--no-play-log") == true
@@ -470,6 +467,7 @@ struct DriveReport: Decodable {
             busy = true
             status = action == "--play" ? (options.preload ? "Preloading or playing" : "Starting or playing") : action == "--probe" ? "Checking runtime…" : "Preparing shaders…"
             try p.run()
+            if trial { compareLighting = false }
             if action == "--play" { trackPlay() }
         } catch {
             if acquired { try? files.removeItem(at: lock) }

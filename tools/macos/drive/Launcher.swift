@@ -22,6 +22,9 @@ struct Launcher: View {
     private var settings: some View {
         HStack(spacing:0) {
             Poster(seriesX:config.seriesX).frame(width:362)
+            if session.managingMods {
+                ModsView(session:session).padding(30).padding(.top,12)
+            } else {
             VStack(alignment:.leading,spacing:18) {
                 HStack {
                     Text("GTA VI Launcher").font(.system(size:23,weight:.bold,design:.rounded))
@@ -120,6 +123,7 @@ struct Launcher: View {
                         else { Image(systemName:"play.fill") }
                         Text(session.busy ? "Session active" : check?.warning == true
                              ? (showCheck ? "Play anyway" : "Review before playing")
+                             : session.compareLighting && session.supportsLightingTrial ? "Play with lighting test"
                              : session.options.preload ? "Preload & Play" : "Play")
                     }.font(.system(size:19,weight:.bold)).foregroundStyle(ink)
                         .frame(maxWidth:.infinity,minHeight:55)
@@ -127,6 +131,7 @@ struct Launcher: View {
                                                    startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:12))
                 }.buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(session.busy || (check == nil && !session.preview))
             }.padding(30).padding(.top,12)
+            }
         }.background(Color(rgb:0x191726)).foregroundStyle(.white).tint(coral)
             .environment(\.colorScheme,.dark)
             .task(id:session.busy) {
@@ -263,6 +268,10 @@ struct Launcher: View {
             }.help("Maximum memory for reusing textures after they leave view. The game can release them under memory pressure.")
             setting("Narrow destination barriers",$session.config.barrier)
             setting("Reuse HUD across frames",Binding(get:{config.generated && config.hud},set:{session.config.hud = $0})).disabled(!config.generated)
+            if session.supportsLightingTrial {
+                setting("Test lighting on next play",$session.compareLighting)
+                    .help("Compare corrected material highlights and local shadows for one session. Keeps the current resolution and frame generation.")
+            }
             Divider()
             HStack { Text("Diagnostics"); Spacer(); Picker("Diagnostics",selection:$session.config.diagnostics) {
                 ForEach(Configuration.modes,id:\.self) { mode in
@@ -320,11 +329,10 @@ struct Launcher: View {
             }.controlSize(.large).disabled(session.busy)
             link("Save backups","clock.arrow.circlepath",profile.appendingPathComponent("save-backups"))
             link("Saved games","folder",profile.appendingPathComponent("data"))
-            Button { session.openMods() } label: {
-                HStack { Label("Mods folder",systemImage:"puzzlepiece.extension"); Spacer(); Image(systemName:"arrow.up.right") }
+            Button { session.managingMods = true } label: {
+                HStack { Label("Manage mods",systemImage:"puzzlepiece.extension"); Spacer(); Image(systemName:"chevron.right") }
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(coral).disabled(session.busy)
-                .help("The active renderer loads .asi and .dll files from this folder on the next launch.")
             Divider()
             HStack {
                 Button("Test runtime") { session.run("--probe") }
@@ -369,6 +377,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let args = CommandLine.arguments
+        if args.last == "--check-mods" {
+            try ModLibrary.check()
+            return
+        }
         if args.last == "--check-load" {
             let session = Session(preview:true)
             var launches = 0
@@ -411,7 +423,8 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow","Preload","Playing"] {
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow","Mods","ModsNarrow","ModsEmpty","Preload","Playing"] {
+                model.managingMods = tab.hasPrefix("Mods")
                 if tab == "Preload" { model.playStage = "Preparing shaders" }
                 if tab == "Playing" { model.playStage = "In game" }
                 model.tab = tab.hasPrefix("Graphics") ? "Graphics" : tab
@@ -420,7 +433,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if tab == "GraphicsGrid" { model.config = Configuration(27) }
                 if tab.hasPrefix("GraphicsDistance") { model.config = Configuration(28) }
                 if tab.hasPrefix("GraphicsX") { model.config = Configuration(29) }
-                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","GraphicsX","Usage","Preload"].contains(tab) ? 830 : 800
+                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","GraphicsX","Usage","Preload","Mods"].contains(tab) ? 830 : 800
                 let height:CGFloat = width == 830 ? 620 : 600
                 let sample = Readiness(rows:[
                     .init(name:"Blender",system:false,count:1,ram:8.2,cpu:148,gpu:57),
