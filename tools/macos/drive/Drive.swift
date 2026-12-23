@@ -84,12 +84,15 @@ struct Configuration: Codable, Equatable {
     static let balancedOutput = "MetalFX · 960p"
     static let performanceOutput = "960p → 1080p"
     static let fastOutput = "720p → 1080p"
+    static let mediumOutput = "900p → 1080p"
     static let fineOutput = "1008p → 1080p"
     static let fullOutput = "MetalFX · 1080p"
     static let ultraHD = "1080p → 4K"
     static let nativeQHD = "Native 1440p"
     static let nativeX = "Native 1620p"
-    static let outputs = ["Native", nativeQHD, nativeX, "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, fastOutput]
+    static let nativeSmooth = "Native 1512p"
+    static let nativeXQHD = "Native 1440p · Series X"
+    static let outputs = ["Native", nativeQHD, nativeXQHD, nativeSmooth, nativeX, "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, mediumOutput, fastOutput]
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
@@ -147,24 +150,31 @@ struct Configuration: Codable, Equatable {
 
     var preset: Int? { (1...names.count).first { self == Configuration($0) } }
     var title: String { preset.map { names[$0-1] } ?? "Custom" }
-    var seriesX: Bool { output == Self.nativeX }
+    var seriesX: Bool { [Self.nativeX,Self.nativeSmooth,Self.nativeXQHD].contains(output) }
     var native: Bool { output == "Native" || output == Self.nativeQHD || seriesX }
     var supportsGeneration: Bool { !native || seriesX }
     var outputSize: String {
+        if output == Self.nativeSmooth { return "1512p" }
+        if output == Self.nativeXQHD { return "1440p" }
         if seriesX { return "1620p" }
+        if output == Self.mediumOutput { return "1080p" }
         if output == Self.nativeQHD { return "1440p" }
         if output == Self.ultraHD { return "4k" }
         return native || [Self.performanceOutput, Self.fastOutput, Self.fineOutput, Self.fullOutput].contains(output) ? "1080p" : "1440p"
     }
     var renderMode: String {
         if native { return "native" }
+        if output == Self.mediumOutput { return "900p" }
         if output == Self.fineOutput { return "1008p" }
         if output == Self.fastOutput { return "quality" }
         return output == Self.balancedOutput || output == Self.performanceOutput ? "960p" : "1080p"
     }
     var supportsJitter: Bool { renderMode == "1080p" && outputSize == "1440p" }
     func resolution(tall: Bool) -> String {
+        if output == Self.nativeSmooth { return "2688 × 1512 native" }
+        if output == Self.nativeXQHD { return "2560 × 1440 native" }
         if seriesX { return "2880 × 1620 native" }
+        if output == Self.mediumOutput { return tall ? "1440 × 896  →  1920 × 1200" : "1600 × 896  →  1920 × 1080" }
         if output == Self.nativeQHD { return "2560 × 1440 native" }
         if output == Self.ultraHD { return "1920 × 1088  →  3840 × 2160" }
         if tall {
@@ -180,13 +190,13 @@ struct Configuration: Codable, Equatable {
     }
     var generated: Bool { supportsGeneration && frames && diagnostics == "Off" }
     func summary(tall: Bool) -> String {
-        if seriesX { return "1620p  ·  Full reflections  ·  \(generated ? "2× frames" : "Real frames")" }
+        if seriesX { return "\(outputSize)  ·  Full reflections  ·  \(generated ? "2× frames" : "Real frames")" }
         if output == Self.nativeQHD { return fullReflections ? "1440p  ·  Full reflections  ·  Real frames" : "1440p  ·  Native  ·  Real frames" }
         let mode = !native && outputSize != "1440p" ? "MetalFX" : output
         return "\(displaySize(tall: tall))  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
     }
     func displaySize(tall: Bool) -> String {
-        if seriesX { return "1620p" }
+        if seriesX { return outputSize }
         if output == Self.nativeQHD { return "1440p" }
         if output == Self.ultraHD { return "4K" }
         return tall ? (outputSize == "1080p" ? "1200p" : "1600p") : outputSize
@@ -334,7 +344,15 @@ struct DriveReport: Decodable {
     }() {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey:"profiles") }
     }
-    var currentName: String? { saved.keys.sorted().first { saved[$0] == config } }
+    var choices: [String:Configuration] {
+        if !saved.isEmpty { return saved }
+        if !studio { return ["Quality": Configuration(23)] }
+        var smooth = Configuration(29)
+        smooth.output = Configuration.nativeSmooth
+        smooth.fps = 30
+        return ["Quality": Configuration(29), "Smooth": smooth]
+    }
+    var currentName: String? { choices.keys.sorted().first { choices[$0] == config } }
     func saveProfile() {
         let alert = NSAlert()
         alert.messageText = "Save a custom profile"
@@ -347,13 +365,13 @@ struct DriveReport: Decodable {
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let name = field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard (1...32).contains(name.count), !names.contains(name), saved[name] == nil else {
+        guard (1...32).contains(name.count), !names.contains(name), choices[name] == nil else {
             let error = NSAlert()
             error.messageText = "Choose an unused name of 1–32 characters."
             error.runModal()
             return
         }
-        saved[name] = config
+        saved = choices.merging([name:config]) { _, new in new }
     }
     func removeProfile(_ name:String) {
         let alert = NSAlert()

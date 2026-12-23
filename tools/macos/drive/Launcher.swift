@@ -28,7 +28,13 @@ struct Launcher: View {
                     Spacer()
                     Menu {
                         Button("Save profile as…",systemImage:"bookmark") { session.saveProfile() }
-                        Button("Reset to Drive",systemImage:"arrow.counterclockwise") { session.config = Configuration() }
+                        if !session.saved.isEmpty {
+                            Menu("Remove profile") {
+                                ForEach(session.saved.keys.sorted(),id:\.self) { name in
+                                    Button(name) { session.removeProfile(name) }
+                                }
+                            }
+                        }
                     } label: {
                         Image(systemName:"ellipsis.circle").font(.title2).foregroundStyle(muted)
                             .frame(width:28,height:28)
@@ -36,41 +42,21 @@ struct Launcher: View {
                         .accessibilityLabel("Profile actions").help("Profile actions").disabled(session.busy)
                 }
                 Menu {
-                    if !session.saved.isEmpty {
-                        Section("My profiles") {
-                            ForEach(session.saved.keys.sorted(),id:\.self) { name in
-                                Button(name) { if let saved = session.saved[name] { session.config = saved } }
+                    ForEach(session.choices.keys.sorted(),id:\.self) { name in
+                        if let choice = session.choices[name] {
+                            Button { session.config = choice } label: {
+                                if choice == config { Label(name,systemImage:"checkmark") }
+                                else { Text(name) }
+                                Text(choice.summary(tall:session.tall))
                             }
                         }
-                        Menu("Remove profile") {
-                            ForEach(session.saved.keys.sorted(),id:\.self) { name in
-                                Button(name) { session.removeProfile(name) }
-                            }
-                        }
-                        Divider()
-                    }
-                    ForEach(1...names.count,id:\.self) { i in
-                        Button {
-                            session.config = Configuration(i)
-                        } label: {
-                            let text = "\(i)   \(names[i-1])"
-                            if config.preset == i { Label(text,systemImage:"checkmark") }
-                            else { Text(text) }
-                        }
-                        if [3,4,8,10,13,16].contains(i) { Divider() }
                     }
                 } label: {
                     HStack(spacing:14) {
                         Image(systemName:"steeringwheel").font(.system(size:25)).foregroundStyle(coral)
                         VStack(alignment:.leading,spacing:3) {
                             Text(session.currentName ?? config.title).font(.headline).lineLimit(1)
-                            Group {
-                                if config.seriesX, let distance = config.drawDistance {
-                                    Text("Full reflections  ·  \(distance)% draw distance")
-                                } else {
-                                    Text(config.summary(tall:session.tall))
-                                }
-                            }.foregroundStyle(muted).lineLimit(1)
+                            Text(config.summary(tall:session.tall)).foregroundStyle(muted).lineLimit(1)
                         }
                         Spacer()
                         Image(systemName:"chevron.up.chevron.down")
@@ -189,7 +175,7 @@ struct Launcher: View {
                 Spacer()
                 Picker("Draw distance",selection:$session.config.drawDistance) {
                     Text("Game default").tag(nil as Int?)
-                    ForEach([100,125,150],id:\.self) { Text("\($0)%").tag(Optional($0)) }
+                    ForEach([50,60,70,80,90,100,125,150],id:\.self) { Text("\($0)%").tag(Optional($0)) }
                 }.labelsHidden().pickerStyle(.menu)
             }.help("Controls how far objects and grass keep their detail. Game default uses your F10 setting.")
             setting("Directional line smoothing",$session.config.lines)
