@@ -30,6 +30,14 @@ class Samples(unittest.TestCase):
         report = rates.motion_summary(measured + [sample.replace("generated=29", "generated=0"), end])
         self.assertIn("195/390 (50.0%)", report[-4])
         self.assertIn("peak 1.0 MiB, 26 reused, 65 retained, 78 evicted", report[-3])
+        segments[2] = segments[2].replace("frames=30", "frames=20").replace("p95_us=36000", "p95_us=52000")
+        segments[1] = segments[1].replace("p95_us=36000", "p95_us=80000")
+        trial = segments + [sample.replace("generated=29", "generated=0"), end]
+        motion = "\n".join(rates.motion_summary(trial, 30))
+        self.assertIn("6/7 phases met mean FPS; below target: pan-left", motion)
+        self.assertIn("Worst motion P95: pan-left 52.00 ms (18.67 ms over budget)", motion)
+        with self.assertRaises(ValueError):
+            rates.motion_summary(trial, float("nan"))
 
     def test_dxr_anchor_excludes_loading_but_keeps_later_idle_intervals(self):
         idle = self.row.replace("recorded=123", "recorded=0")

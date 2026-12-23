@@ -305,8 +305,10 @@ def audio_summary(lines, start, end):
         yield f"Audio output initialized at {output.isoformat()}{detail}"
 
 
-def motion_summary(lines):
+def motion_summary(lines, target_fps=None):
     """Use present intervals for phase totals; counters span whole periodic samples."""
+    if target_fps is not None and (not math.isfinite(target_fps) or target_fps <= 0):
+        raise ValueError("Expected a positive finite target FPS")
     phases = "warm still pan-left pause up pause down pause pan-right pause walk-in turn walk-through settle"
     rows = []
     done = False
@@ -338,10 +340,25 @@ def motion_summary(lines):
     seconds = sum(r["total_us"] for _, r in rows) / 1e6
     frames = sum(r["frames"] for _, r in rows)
     slow = sum(r["over_100ms"] for _, r in rows)
+    if target_fps is not None:
+        # The renderer reports phase percentiles, not raw intervals. A fast
+        # walk-through must not mask dropped frames during camera movement.
+        budget = 1e6 / target_fps
+        moving = [(name, r) for name, r in rows if name not in ("still", "pause", "settle")]
+        missed = [name for name, r in moving if r["total_us"] > budget * r["frames"]]
+        result.append(f"Motion target {target_fps:g} FPS ({budget / 1000:.2f} ms): "
+                      f"{len(moving) - len(missed)}/{len(moving)} phases met mean FPS; "
+                      f"below target: {', '.join(missed) or 'none'}")
+        for key in ("p95_us", "p99_us"):
+            name, worst = max(moving, key=lambda item: item[1][key])
+            over = max(0, worst[key] - budget)
+            result.append(f"Worst motion {key[:3].upper()}: {name} {worst[key]/1000:.2f} ms "
+                          f"({over/1000:.2f} ms over budget)")
     if all("kept_bytes" in r for _, r in rows):
         peak = max(r["kept_bytes"] for _, r in rows) / (1 << 20)
         hits, shown, misses, kept, drops, timely = [sum(r[k] for _, r in rows) for k in cache[1:]]
-        result.append(f"At or below 16.667 ms: {timely:,}/{frames:,} ({timely/frames:.1%})")
+        if target_fps is None or target_fps == 60:
+            result.append(f"At or below 16.667 ms: {timely:,}/{frames:,} ({timely/frames:.1%})")
         result.append(f"Kept textures: phase-end peak {peak:.1f} MiB, {hits:,} reused, "
                       f"{kept:,} retained, {drops:,} evicted; {shown:,} already shown, {misses:,} misses")
     result.append(f"{seconds:.2f}s: {frames/seconds:.2f} render FPS, {slow} over 100 ms")
@@ -359,7 +376,7 @@ def main():
     mode.add_argument("--startup", action="store_true", help="show startup milestones since the Wine host banner")
     mode.add_argument("--motion", action="store_true", help="report a completed hidden route without warm-up")
     parser.add_argument("--seconds", type=float, default=60)
-    parser.add_argument("--target-fps", type=float, help="measure time below a game FPS target and its 2x present rate")
+    parser.add_argument("--target-fps", type=float, help="compare motion phases or gameplay intervals with a real FPS target")
     parser.add_argument("--audio", action="store_true", help="compare audio reports and long frames in the selected interval")
     parser.add_argument("--queues", action="store_true", help="show host queue and submission times per game frame")
     parser.add_argument("--draw-range", nargs=2, type=int, metavar=("MIN", "MAX"),
@@ -368,7 +385,7 @@ def main():
     if args.motion:
         with args.log.open(errors="replace") as log:
             try:
-                print("\n".join(motion_summary(log)))
+                print("\n".join(motion_summary(log, args.target_fps)))
             except (ValueError, KeyError, ZeroDivisionError) as error:
                 parser.error(f"Invalid motion log: {error}")
         return
