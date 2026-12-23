@@ -139,7 +139,8 @@ struct LaunchScreen: View {
     var body: some View {
         VStack(spacing:0) {
             if let splash {
-                Image(nsImage:splash).resizable().scaledToFit().accessibilityLabel("Grand Theft Auto VI")
+                Image(nsImage:splash).resizable().scaledToFit().layoutPriority(1)
+                    .accessibilityLabel("Grand Theft Auto VI")
             } else {
                 Coast()
             }
