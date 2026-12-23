@@ -53,7 +53,10 @@ def reflection_trial(midpoint=False):
     expected = ("e1154a94eb81ff33d3c186df2532d0075bbd2a1d6750b0526c0262844953a49e" if midpoint else
                 "6c56f55d6654af1d03a07c64526ee109459b9c5cf8b4723c4cf957728b2ec189")
     folder = ROOT.parent/"builds/vodka"/revision
-    if midpoint and (folder.parent/"159662e1-ui"/"build.json").is_file():
+    if midpoint and (folder.parent/"bc7bf8fc"/"build.json").is_file():
+        folder = folder.parent/"bc7bf8fc"
+        expected = "3b40b2294cd184c0b42a8a013787b869bc4a3d314cd99163730e0a0101f96dd7"
+    elif midpoint and (folder.parent/"159662e1-ui"/"build.json").is_file():
         revision = "159662e1-ui"
         folder = folder.parent/revision
         expected = "117ddd2d224cd14f5596cbc2dd0e13f107bdbc20e3527dde0a266a4b607af282"
