@@ -32,6 +32,9 @@ RENDER_SCALES = {
     "4k": {"1080p": "0.5", "native": "1.0"},  # Half scale rounds to 1920x1088.
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
+PORTABLE = ROOT.parent/"builds/vodka/2aa3b5f0-977ac3cc"
+if not save_sync.STUDIO and PORTABLE.is_dir():
+    BINARY = PORTABLE/"vodka.exe"
 KERNELS = ROOT / "target/macos/arm64ec/vodka_arm64ec.dll"
 NATIVE_HOST = ROOT / "target/arm64ec-pc-windows-msvc" / PROFILE / "vodka.exe"
 CROSS = "crossarch"
@@ -49,6 +52,8 @@ SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
 
 
 def reflection_trial(midpoint=False):
+    if BINARY == PORTABLE/"vodka.exe":
+        return checked_renderer(PORTABLE, "2cd6c23e0f996ffdc2e9a34d8b6dbd27499ba38107405841eef618eda70b9f53")
     revision = "427c07c1" if midpoint else "ca8c4c3a"
     expected = ("e1154a94eb81ff33d3c186df2532d0075bbd2a1d6750b0526c0262844953a49e" if midpoint else
                 "6c56f55d6654af1d03a07c64526ee109459b9c5cf8b4723c4cf957728b2ec189")
@@ -437,10 +442,14 @@ def main(argv=None):
     roam = save_sync.roam_data(HOME, args.free_roam) if args.free_roam is not None else None
     visual = roam is not None and (roam.parent/"visuals-3773650d").is_file()
     if visual:
-        if args.console != "series-x" or not (midpoint or series_x_qhd):
-            parser.error("Choose Series X Quality or Smooth for the lighting and weather copy.")
-        binary_path = checked_renderer(ROOT.parent/"builds/vodka/3773650d",
-                                       "9fd87a1571cff059802044c901ef00db7ea003e64a2dc74a59a54a3a71bc6f6c")
+        if args.native_host or args.arm64ec or args.verified_renderer or args.translator != CROSS:
+            parser.error("Lighting & Weather requires the current CrossArch x64 renderer.")
+        if args.console == "series-x" and (midpoint or series_x_qhd):
+            if binary_path.parent.name not in ("bc7bf8fc", PORTABLE.name):
+                binary_path = checked_renderer(ROOT.parent/"builds/vodka/3773650d",
+                                               "9fd87a1571cff059802044c901ef00db7ea003e64a2dc74a59a54a3a71bc6f6c")
+        elif binary_path != PORTABLE/"vodka.exe":
+            parser.error("Choose Quality or Smooth for the lighting and weather copy.")
         print("Free Roam: shadow tiles, local lighting and dynamic weather enabled.", flush=True)
     if args.lighting_trial and not (args.console == "series-x" and (midpoint or series_x_qhd)
                                     and (args.play or args.motion or args.check)):
@@ -593,6 +602,8 @@ def main(argv=None):
         overrides.update(LARP_PERF_OVERLAY="off" if args.hud == "metal" else args.hud,
                          MTL_HUD_ENABLED="1" if args.hud == "metal" else "0")
     if launch:
+        if binary_path == PORTABLE/"vodka.exe" and not args.reflection_trial:
+            binary_path = reflection_trial()
         if not binary_path.is_file() or not saved.get("game"):
             raise ValueError("Run ./start-macos.sh --setup first to build the shared macdev binary.")
         # Older builds trust VirtualApple alone and can mislabel CrossArch.

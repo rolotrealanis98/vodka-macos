@@ -333,6 +333,7 @@ class Comparison(unittest.TestCase):
             with patch.object(t.session_report, "shader_count", return_value=95):
                 t.main(mid)
             fg = run.call_args.kwargs["env"]
+            self.assertEqual(fg["D3DM_MTL4"], "1")
             self.assertEqual(fg["LARP_RESOLUTION"], "2880x1620")
             self.assertEqual(fg["LARP_UPSCALER_SCALE"], "1.0")
             self.assertEqual(fg["LARP_FRAME_GENERATION"], "2x")
@@ -362,6 +363,7 @@ class Comparison(unittest.TestCase):
                 sync = ["--vsync"] if output == "4k" else []
                 t.main(["crossarch", "--wine", "arm", "--thread-qos", "--output", output, "--play", *sync])
                 env = run.call_args.kwargs["env"]
+                self.assertEqual(env["D3DM_MTL4"], "1")
                 self.assertEqual(env["LARP_RESOLUTION"], size)
                 self.assertEqual(env["LARP_UPSCALER_SCALE"], scale)
                 self.assertEqual([round(int(n) * float(scale)) for n in size.split("x")], [1280, 720])
@@ -573,6 +575,20 @@ class Comparison(unittest.TestCase):
                     self.assertNotEqual(env["LARP_DATA_DIR"], x["LARP_DATA_DIR"])
                     self.assertEqual(env["LARP_RESOLUTION"], x["LARP_RESOLUTION"])
                 self.assertNotIn("LARP_WEATHER_FIX", x)
+            with patch.object(t, "PORTABLE", trial.parent), patch.object(t, "BINARY", trial), \
+                    patch.object(t.save_sync, "roam_data", return_value=copy/"data"), \
+                    patch.object(t, "checked_renderer", return_value=trial) as portable:
+                for mode, distance, flags in [("900p", "70", ["--real-frames"]), ("quality", "60", [])]:
+                    t.main([*args, "--output", "1080p", "--render-mode", mode, "--draw-distance", distance,
+                            "--free-roam", "b"*32, "--prewarm", *flags])
+                    for call in run.call_args_list[-2:]:
+                        env = call.kwargs["env"]
+                        self.assertEqual(env["LARP_WEATHER_FIX"], "1")
+                        self.assertEqual(Path(env["VODKA_COMPARE_BIN"]), copy/"bin")
+                        self.assertEqual(env["LARP_FRAME_GENERATION"], "off" if flags else "2x")
+                        self.assertEqual(env["LARP_DRAW_SCALE"], distance+"%")
+                        self.assertNotIn("LARP_FULL_REFLECTIONS", env)
+                self.assertEqual(portable.call_count, 2)
             for key in ("LARP_RESOLUTION", "LARP_UPSCALER_SCALE", "LARP_FRAME_GENERATION",
                         "LARP_FULL_REFLECTIONS", "LARP_DRAW_SCALE", "LARP_SHADER_REPLACE", "LARP_DATA_DIR"):
                 self.assertEqual(x[key], grid[key])
@@ -639,6 +655,7 @@ class Comparison(unittest.TestCase):
             warm, launch = run.call_args_list
             for step in (warm, launch):
                 env = step.kwargs["env"]
+                self.assertEqual(env["D3DM_MTL4"], "1")
                 self.assertLessEqual(metal.items(), env.items())
                 self.assertEqual(env["LARP_FULL_REFLECTIONS"], "1")
                 self.assertEqual(env["LARP_SHADER_REPLACE"], "Z:" + str(pack.resolve()).replace("/", "\\"))
