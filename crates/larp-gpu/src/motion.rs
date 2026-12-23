@@ -92,6 +92,7 @@ impl Run {
             kept_bytes = crate::mips::kept_bytes(), kept_hits, shown_hits, misses, retained, evicted,
             within_60 = self.times.partition_point(|&v| v <= 16_667),
             within_50 = self.times.partition_point(|&v| v <= 20_000),
+            within_30 = self.times.partition_point(|&v| v <= 33_333),
             p50_us = percentile(50), p95_us = percentile(95), p99_us = percentile(99),
             over_100ms = self.times.iter().filter(|&&v| v > 100000).count(), "motion: segment");
         self.times.clear();

@@ -321,7 +321,8 @@ def motion_summary(lines, target_fps=None):
             row = dict(re.findall(r'\b(\w+)="?([\w-]+)', line))
             rows.append((row.pop("phase"), {k: int(row[k]) for k in
                          ("frames", "total_us", "draws", "p95_us", "p99_us", "over_100ms")
-                         + (cache if "kept_bytes" in row else ())}))
+                         + (cache if "kept_bytes" in row else ())
+                         + (("within_30",) if "within_30" in row else ())}))
         if rows and not done and "macOS frame rates" in line:
             fields = dict(re.findall(r"\b(\w+)=(\d+)", line))
             if int(fields["generated"]):
@@ -349,6 +350,12 @@ def motion_summary(lines, target_fps=None):
         result.append(f"Motion target {target_fps:g} FPS ({budget / 1000:.2f} ms): "
                       f"{len(moving) - len(missed)}/{len(moving)} phases met mean FPS; "
                       f"below target: {', '.join(missed) or 'none'}")
+        if target_fps == 30 and all("within_30" in r for _, r in moving):
+            if any(not 0 <= r["within_30"] <= r["frames"] for _, r in moving):
+                raise ValueError("Invalid 30 FPS frame count")
+            count = sum(r["frames"] for _, r in moving)
+            late = count - sum(r["within_30"] for _, r in moving)
+            result.append(f"Motion frames over 33.333 ms: {late:,}/{count:,} ({late/count:.1%})")
         for key in ("p95_us", "p99_us"):
             name, worst = max(moving, key=lambda item: item[1][key])
             over = max(0, worst[key] - budget)

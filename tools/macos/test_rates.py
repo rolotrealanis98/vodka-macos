@@ -36,6 +36,13 @@ class Samples(unittest.TestCase):
         motion = "\n".join(rates.motion_summary(trial, 30))
         self.assertIn("6/7 phases met mean FPS; below target: pan-left", motion)
         self.assertIn("Worst motion P95: pan-left 52.00 ms (18.67 ms over budget)", motion)
+        self.assertNotIn("Motion frames over", motion)
+        timed = [s + (" within_30=19" if 'phase="pan-left"' in s else " within_30=30")
+                 for s in segments] + trial[-2:]
+        self.assertIn("Motion frames over 33.333 ms: 1/200 (0.5%)", rates.motion_summary(timed, 30))
+        timed[2] = timed[2].replace("within_30=19", "within_30=21")
+        with self.assertRaisesRegex(ValueError, "Invalid 30 FPS frame count"):
+            rates.motion_summary(timed, 30)
         with self.assertRaises(ValueError):
             rates.motion_summary(trial, float("nan"))
 
