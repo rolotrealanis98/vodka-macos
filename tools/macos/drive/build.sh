@@ -8,7 +8,8 @@ trap 'rm -rf "$temp"' EXIT
 app="$temp/VODKA.app"
 exe="$app/Contents/MacOS/VODKA"
 mkdir -p "$app/Contents/"{Resources,MacOS} "$temp/VODKA.iconset"
-xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -parse-as-library -O *.swift -o "$exe"
+# --verify-options resolves the checkout from #filePath even when invoked elsewhere.
+xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -parse-as-library -O "$PWD"/*.swift -o "$exe"
 "$exe" --icon "$temp/art.png"
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
