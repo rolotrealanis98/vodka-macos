@@ -16281,6 +16281,11 @@ impl Meter {
                 }
             }
         }
+        // The Mac launcher uses the Mini HUD and interval logs for telemetry.
+        // Keep the game title stable in the title bar and Mission Control.
+        if larp_core::host::on_macos() && self.caption.is_some() {
+            return;
+        }
         if self.caption.is_none() {
             // The window's own text, read without a message.
             let mut buffer = vec![0u16; 512];
@@ -16291,7 +16296,11 @@ impl Meter {
         }
         let Some(caption) = &self.caption else { return };
         let text = format!(" | larp {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
+        let mut text: Vec<u16> = if larp_core::host::on_macos() {
+            "Grand Theft Auto VI".encode_utf16().collect()
+        } else {
+            caption.iter().copied().chain(text.encode_utf16()).collect()
+        };
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and

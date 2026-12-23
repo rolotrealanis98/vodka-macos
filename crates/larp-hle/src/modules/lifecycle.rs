@@ -129,6 +129,7 @@ pub extern "system" fn CreateWindowExW(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let name = if game_window(parent, width, height) { w!("Grand Theft Auto VI") } else { name };
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         let style = if larp_gpu::motion::enabled() { style & !wm::WS_VISIBLE } else { style };
@@ -156,6 +157,7 @@ pub extern "system" fn CreateWindowExA(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let name = if game_window(parent, width, height) { c"Grand Theft Auto VI".as_ptr().cast() } else { name };
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         let style = if larp_gpu::motion::enabled() { style & !wm::WS_VISIBLE } else { style };
@@ -165,6 +167,10 @@ pub extern "system" fn CreateWindowExA(
     };
     hook(hwnd);
     hwnd
+}
+
+fn game_window(parent: HWND, width: i32, height: i32) -> bool {
+    parent.is_null() && width >= 640 && height >= 360 && larp_core::host::on_macos()
 }
 
 /// A console title sizes its window to its render target (
