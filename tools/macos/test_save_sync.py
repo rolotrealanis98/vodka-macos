@@ -57,3 +57,30 @@ class SaveSync(unittest.TestCase):
         (self.peer/"0").unlink()
         with self.assertRaises(ValueError):
             sync.inspect(self.profile/"peer")
+
+    def test_free_roam_keeps_writes_and_imports_out_of_story(self):
+        (self.local/"0").write_bytes(b"ASAV"+bytes(36)+"Chapter one".encode("utf-16le"))
+        (self.local/"1").write_bytes(b"header")
+        (self.local/"blobs").write_bytes((2).to_bytes(4, "little"))
+        with (self.local/"manifest").open("ab") as f:
+            f.write(b"\x06\0\0\0header")
+        before = sync.summary(sync.inspect(self.saves))
+        copy = sync.copy_progress(self.profile, "Drive")
+        self.assertEqual(copy["title"], "Chapter one")
+        folder = sync.roam_data(self.profile, copy["id"]).parent
+        other = folder/self.local.relative_to(self.profile)
+        (other/"0").write_bytes(b"ASAV"+bytes(36)+"Later".encode("utf-16le"))
+        another = sync.copy_progress(self.profile, "Imported", other.parent)
+        self.assertEqual(another["title"], "Later")
+        self.assertEqual(before, sync.summary(sync.inspect(self.saves)))
+        (other/"0").unlink()
+        for key in ("../data", copy["id"], "a"*32):
+            with self.assertRaises(ValueError):
+                sync.roam_data(self.profile, key)
+
+    def test_linked_copy_cannot_redirect_to_story(self):
+        folder = self.profile/"free-roam"/("a"*32)
+        folder.mkdir(parents=True)
+        (folder/"data").symlink_to(self.profile/"data")
+        with self.assertRaises(ValueError):
+            sync.roam_data(self.profile, folder.name)

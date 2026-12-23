@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 
 
@@ -134,8 +135,93 @@ def install(profile, incoming, local_id, remote_id):
         raise
 
 
+def private_tree(folder):
+    require(folder.is_dir() and folder.resolve() == folder.absolute(),
+            "Save folder missing or linked. Choose a local folder.")
+    for path in folder.rglob("*"):
+        require(not path.is_symlink() and (path.is_dir() or
+                (path.is_file() and path.stat().st_nlink == 1)), "Linked save files aren’t supported.")
+
+
+def roam_folder(profile, key):
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid Free Roam copy.")
+    folder = profile/"free-roam"/key
+    private_tree(folder)
+    return folder
+
+
+def describe(folder):
+    slots = inspect(folder/SAVE)
+    latest = max((v["modified"], k, v["version"]) for k, v in slots.items() if k.startswith("SARC"))
+    with (folder/SAVE/latest[1]/latest[2]/"0").open("rb") as f:
+        header = f.read(168)
+    title = header[40:].decode("utf-16le", "replace").split("\0")[0] if header.startswith(b"ASAV") else ""
+    return dict(id=folder.name, name=(folder/"name.txt").read_text(), title=title,
+                modified=latest[0]/1e9)
+
+
+def roam_data(profile, key):
+    folder = roam_folder(profile, key)
+    describe(folder)  # Never fall back to Story if a selected copy disappears.
+    return folder/"data"
+
+
+def copy_progress(profile, name, source=None):
+    name = name.strip()
+    require(0 < len(name) <= 48 and name.isprintable(), "Use a name of 1–48 characters.")
+    root = profile/"free-roam"
+    root.mkdir(mode=0o700, exist_ok=True)
+    require(root.resolve() == root.absolute())
+    private_tree(profile/"data")
+    source = source or profile/SAVE
+    single = CONTAINER.fullmatch(source.name) and source.name.startswith("SARC")
+    private_tree(source)
+    require(single or source.name == SAVE.name, "Choose a SARC slot or the folder containing your slots.")
+    stage = Path(tempfile.mkdtemp(dir=root, prefix=".copy-"))
+    try:
+        # Start with local controls/settings. Never copy plugins or arbitrary
+        # companion files from an imported save directory.
+        shutil.copytree(profile/"data", stage/"data", symlinks=True)
+        target = stage/SAVE
+        if source != profile/SAVE:
+            incoming = [source] if single else [source/k for k in inspect(source)]
+            for old in target.iterdir():
+                if old.name.startswith("SARC") or (old.name.startswith("Player") and
+                        any(p.name.startswith("Player") for p in incoming)):
+                    shutil.rmtree(old)
+            for slot in incoming:
+                shutil.copytree(slot, target/slot.name, symlinks=True)
+        private_tree(stage)
+        slots = inspect(target)
+        for slot, item in slots.items():
+            if slot.startswith("SARC"):
+                version = target/slot/item["version"]
+                with (version/"0").open("rb") as f:
+                    require(f.read(4) == b"ASAV" and (version/"1").is_file(),
+                            "This slot is missing its game save or header.")
+        (stage/"name.txt").write_text(name)
+        key = uuid.uuid4().hex
+        result = describe(stage)
+        stage.rename(root/key)
+        return dict(result, id=key)
+    except Exception:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
 def main(args):
     with idle(PROFILE):
+        if args == ["copies"]:
+            copies = []
+            for folder in (PROFILE/"free-roam").glob("*"):
+                if re.fullmatch("[0-9a-f]{32}", folder.name):
+                    try:
+                        copies.append(describe(roam_folder(PROFILE, folder.name)))
+                    except (ValueError, OSError):
+                        copies.append(dict(id=folder.name, name="Unreadable copy", title="", modified=0))
+            return sorted(copies, key=lambda item: -item["modified"])
+        if len(args) in (2, 3) and args[0] == "copy":
+            return copy_progress(PROFILE, args[1], Path(args[2]) if len(args) == 3 else None)
         if args == ["export"]:
             return inspect(PROFILE/SAVE, payload=True)
         here = summary(inspect(PROFILE/SAVE))

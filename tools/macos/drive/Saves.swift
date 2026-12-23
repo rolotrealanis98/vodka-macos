@@ -16,7 +16,7 @@ private struct Comparison: Decodable {
     let local, peer: ProgressInfo
 }
 
-private func saveCommand(_ arguments: [String]) async throws -> Data {
+func saveCommand(_ arguments: [String]) async throws -> Data {
     try await Task.detached(priority:.userInitiated) {
         let process = Process()
         let pipe = Pipe()

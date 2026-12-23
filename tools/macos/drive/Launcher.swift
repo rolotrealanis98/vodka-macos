@@ -428,7 +428,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow","Mods","ModsNarrow","ModsEmpty","Preload","Playing"] {
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow","Mods","ModsNarrow","ModsEmpty","ModsRoam","Preload","Playing"] {
                 model.managingMods = tab.hasPrefix("Mods")
                 if tab == "Preload" { model.playStage = "Preparing shaders" }
                 if tab == "Playing" { model.playStage = "In game" }

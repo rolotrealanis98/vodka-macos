@@ -14,6 +14,7 @@ import tempfile
 import time
 
 import setup
+import save_sync
 import session_report
 from rates import plain_line
 
@@ -255,6 +256,7 @@ def main(argv=None):
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
     parser.add_argument("--lighting-trial", action="store_true", help="one run with corrected material and shadow shaders")
+    parser.add_argument("--free-roam", help="play an isolated local save copy")
     parser.add_argument("--draw-distance", type=int, choices=(50, 60, 70, 80, 90, 100, 125, 150),
                         help="object and grass detail distance as a percentage of the title default")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
@@ -403,6 +405,8 @@ def main(argv=None):
             parser.error("Choose a pipelines directory containing drawn-pipelines.txt")
     if args.run is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", args.run):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
+    if args.free_roam is not None and not args.play:
+        parser.error("--free-roam requires --play")
     if args.lighting_trial and not (args.console == "series-x" and (midpoint or series_x_qhd)
                                     and (args.play or args.motion or args.check)):
         parser.error("--lighting-trial requires a native Series X play, check or motion run")
@@ -691,15 +695,19 @@ def main(argv=None):
         return
     if args.play:
         # Only explicit play uses normal progress. Wine and caches stay private.
-        data = HOME/"data"
-        data.mkdir(exist_ok=True)
+        if args.free_roam is not None:
+            data = save_sync.roam_data(HOME, args.free_roam)
+            env["LARP_MODS_DIR"] = "Z:" + str(HOME/"free-roam/mods").replace("/", "\\")
+        else:
+            data = HOME/"data"
+            data.mkdir(exist_ok=True)
         env["LARP_DATA_DIR"] = "Z:" + str(data).replace("/", "\\")
         if history:
             env["LARP_MACOS_DRAW_HISTORY"] = "Z:" + str(history).replace("/", "\\")
             print(f"Using read-only pipeline history from {history}", flush=True)
         env.pop("LARP_MACOS_MUTE")
         env.pop("VODKA_SWITCH_PAD")
-        print(f"Using your regular save folder {data}", flush=True)
+        print(f"Using {'Free Roam' if args.free_roam else 'Story'} save folder {data}", flush=True)
         log = home/f"play-{time.time_ns()}.log"
         if args.temporal_test:
             log = home/f"temporal-{args.temporal_test}-{time.time_ns()}.log"

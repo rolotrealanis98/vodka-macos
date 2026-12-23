@@ -421,7 +421,7 @@ struct DriveReport: Decodable {
             config = initial
         }
     }
-    func run(_ action: String, meshPrune: Bool = false) {
+    func run(_ action: String, meshPrune: Bool = false, copy: String? = nil) {
         guard !busy else { return }
         failed = false
         var acquired = false
@@ -437,6 +437,7 @@ struct DriveReport: Decodable {
             try Data().write(to: logFile, options: .atomic)
             let handle = try FileHandle(forWritingTo: logFile)
             var args = config.arguments(action, options:options)
+            if let copy { args += ["--free-roam",copy] }
             let trial = action == "--play" && compareLighting && supportsLightingTrial
             if trial { args.append("--lighting-trial") }
             if meshPrune { args.append("--mesh-prune") }
