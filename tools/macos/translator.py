@@ -46,10 +46,13 @@ SETTINGS = dict(D3DM_MTL4="1", D3DM_ENABLE_METALFX="1", D3DM_SUPPORT_DXR="1",
                 VODKA_PROFILE=PROFILE, MTL_HUD_ENABLED="0")
 
 
-def reflection_trial():
-    folder = ROOT.parent/"builds/vodka/ca8c4c3a"
+def reflection_trial(midpoint=False):
+    revision = "427c07c1" if midpoint else "ca8c4c3a"
+    expected = ("e1154a94eb81ff33d3c186df2532d0075bbd2a1d6750b0526c0262844953a49e" if midpoint else
+                "6c56f55d6654af1d03a07c64526ee109459b9c5cf8b4723c4cf957728b2ec189")
+    folder = ROOT.parent/"builds/vodka"/revision
     manifest = folder/"build.json"
-    if setup.digest(manifest) != "6c56f55d6654af1d03a07c64526ee109459b9c5cf8b4723c4cf957728b2ec189":
+    if setup.digest(manifest) != expected:
         raise ValueError("Reflection trial manifest changed.")
     package = json.loads(manifest.read_text())
     exe = folder/"vodka.exe"
@@ -57,7 +60,7 @@ def reflection_trial():
     if (setup.digest(exe) != package["sha256"] or
             {str(p.relative_to(folder)): setup.digest(p) for p in pack.rglob("*") if p.is_file()} != package["files"]):
         raise ValueError("Reflection trial executable or matching shaders changed.")
-    print(f"Reflection trial: x64 ca8c4c3a, {session_report.shader_count(pack)} active shaders per layout.", flush=True)
+    print(f"Reflection trial: x64 {revision}, {session_report.shader_count(pack)} active shaders per layout.", flush=True)
     return exe
 
 
@@ -323,8 +326,9 @@ def main(argv=None):
     if args.benchmark_profile and (not args.motion or args.output != "1080p" or args.render_mode not in ("1080p", "native")):
         parser.error("Benchmark profiles require --motion at native 1080p")
     midpoint = args.output in MIDPOINTS
-    if midpoint and not (args.console == "series-x" and args.render_mode == "native" and args.motion):
-        parser.error("Intermediate sizes require Series X native motion trials")
+    if midpoint and not (args.console == "series-x" and args.render_mode == "native"
+                         and (args.motion or args.output == "1620p")):
+        parser.error("Intermediate sizes require Series X native rendering; play supports 1620p")
     if args.motion and (args.translator != CROSS or not args.run or not (args.real_frames or midpoint)
                         or args.fullscreen or args.arm64ec or not args.streaming or args.hud == "metal"):
         parser.error("--motion needs windowed crossarch --run, --streaming and --real-frames")
@@ -341,13 +345,13 @@ def main(argv=None):
         parser.error("native 4K requires Series X")
     if args.reflection_trial:
         if (args.translator != CROSS or args.verified_renderer or args.native_host or args.arm64ec
-                or not (args.play or args.prepare_only or args.check or args.motion) or not args.full_reflections
+                or not (args.play or args.prepare_only or args.check or args.motion or (midpoint and args.probe)) or not args.full_reflections
                 or args.output not in ("1440p", "4k", *MIDPOINTS) or args.render_mode != "native"):
             parser.error("--reflection-trial requires CrossArch, full reflections and native 1440p or Series X native 4K")
         variant = "crossarch-reflections"
         # The pinned reflection renderer predates these output choices.
-        if not args.validate_options and not midpoint:
-            binary_path = reflection_trial()
+        if not args.validate_options and not (midpoint and args.motion):
+            binary_path = reflection_trial(midpoint)
     if args.console == "series-x":
         if not args.reflection_trial:
             parser.error("Series X comparison requires --reflection-trial")

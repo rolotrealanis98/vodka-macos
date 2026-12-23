@@ -13,7 +13,7 @@ struct Launcher: View {
 
     var body: some View {
         HStack(spacing:0) {
-            Poster().frame(width:362)
+            Poster(seriesX:config.seriesX).frame(width:362)
             VStack(alignment:.leading,spacing:18) {
                 HStack {
                     Text("Launch profile").font(.title2.bold())
@@ -159,7 +159,7 @@ struct Launcher: View {
                 }.labelsHidden().pickerStyle(.segmented).fixedSize().tint(Color(rgb:0xab4162))
             }
             setting("MetalFX frame generation · 2×",Binding(get:{ config.generated },set:{session.config.frames = $0}))
-                .disabled(config.native || config.diagnostics != "Off")
+                .disabled(!config.supportsGeneration || config.diagnostics != "Off")
             HStack {
                 Text("Texture detail")
                 Spacer()
@@ -179,7 +179,8 @@ struct Launcher: View {
             setting("Vertical sync",$session.config.vsync)
         }.toggleStyle(.switch).disabled(session.busy)
             .onChange(of:config.output) {
-                if config.native { session.config.frames = false }
+                if !config.supportsGeneration { session.config.frames = false }
+                if config.seriesX { session.config.fullReflections = true }
                 if !config.supportsJitter && config.diagnostics.hasSuffix("jitter") {
                     session.config.diagnostics = "Off"
                 }
@@ -236,7 +237,7 @@ struct Launcher: View {
             Divider()
             setting(config.output == Configuration.nativeQHD && session.options.verified == true
                     ? "Full reflections · x64 trial" : "Full-detail reflections",$session.config.fullReflections)
-                .disabled(session.options.verified == true && config.output != Configuration.nativeQHD)
+                .disabled(config.seriesX || (session.options.verified == true && config.output != Configuration.nativeQHD))
                 .help("Trace water and glass at full resolution without raising global illumination. May lower FPS.")
             setting("Fast GPU waits",$session.config.fence)
             setting("Parallel texture streaming",$session.config.streaming)
@@ -319,7 +320,7 @@ struct Launcher: View {
             Divider()
             if files.fileExists(atPath:rollback.path) {
                 setting("Use verified renderer for Play",Binding(get:{session.options.verified == true},
-                    set:{session.options.verified = $0})).toggleStyle(.switch).disabled(session.busy)
+                    set:{session.options.verified = $0})).toggleStyle(.switch).disabled(session.busy || config.seriesX)
                     .help("Use the verified translation-only renderer on the next launch. Full-detail reflections require the new build.")
             }
             link("Saved games","folder",profile.appendingPathComponent("data"))
@@ -400,13 +401,14 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow"] {
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow"] {
                 model.tab = tab.hasPrefix("Graphics") ? "Graphics" : tab
                 if tab.hasPrefix("Graphics4K") { model.config = Configuration(25) }
                 if tab == "GraphicsQHD" { model.config = Configuration(26) }
                 if tab == "GraphicsGrid" { model.config = Configuration(27) }
                 if tab.hasPrefix("GraphicsDistance") { model.config = Configuration(28) }
-                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","Usage"].contains(tab) ? 830 : 800
+                if tab.hasPrefix("GraphicsX") { model.config = Configuration(29) }
+                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","GraphicsX","Usage"].contains(tab) ? 830 : 800
                 let height:CGFloat = width == 830 ? 620 : 600
                 let sample = Readiness(rows:[
                     .init(name:"Blender",system:false,count:1,ram:8.2,cpu:148,gpu:57),
@@ -506,6 +508,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let grid = Configuration(27).arguments("--play",options:rollbackOptions)
             precondition(grid.contains("--reflection-trial") && grid.contains("--full-reflections") && !grid.contains("--verified-renderer"))
             var distance = Configuration(28)
+            let midpoint = Configuration(29)
+            let x = midpoint.arguments("--play", options:rollbackOptions)
+            precondition(midpoint.generated && x.contains("series-x") && x.contains("1620p") && x.contains("native"))
+            precondition(x.contains("--full-reflections") && !x.contains("--real-frames") && !x.contains("--verified-renderer"))
             precondition(distance.arguments("--play",options:rollbackOptions).joined(separator:" ").contains("--draw-distance 125"))
             distance.drawDistance = nil
             precondition(distance.arguments("--play",options:rollbackOptions) == grid)

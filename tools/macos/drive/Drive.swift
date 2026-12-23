@@ -26,7 +26,7 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
              "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native",
              "Performance Ultra", "MetalFX 4K", "Native 1440p", "1440p · Reflection trial",
-             "1440p · Extended distance"]
+             "1440p · Extended distance", "1620p · Series X · 2×"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -88,10 +88,17 @@ struct Configuration: Codable, Equatable {
     static let fullOutput = "MetalFX · 1080p"
     static let ultraHD = "1080p → 4K"
     static let nativeQHD = "Native 1440p"
-    static let outputs = ["Native", nativeQHD, "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, fastOutput]
+    static let nativeX = "Native 1620p"
+    static let outputs = ["Native", nativeQHD, nativeX, "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, fastOutput]
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
+        if preset == 29 {
+            self = Configuration(28)
+            output = Self.nativeX
+            frames = true
+            return
+        }
         if preset == 28 {
             self = Configuration(27)
             drawDistance = 125
@@ -140,8 +147,11 @@ struct Configuration: Codable, Equatable {
 
     var preset: Int? { (1...names.count).first { self == Configuration($0) } }
     var title: String { preset.map { names[$0-1] } ?? "Custom" }
-    var native: Bool { output == "Native" || output == Self.nativeQHD }
+    var seriesX: Bool { output == Self.nativeX }
+    var native: Bool { output == "Native" || output == Self.nativeQHD || seriesX }
+    var supportsGeneration: Bool { !native || seriesX }
     var outputSize: String {
+        if seriesX { return "1620p" }
         if output == Self.nativeQHD { return "1440p" }
         if output == Self.ultraHD { return "4k" }
         return native || [Self.performanceOutput, Self.fastOutput, Self.fineOutput, Self.fullOutput].contains(output) ? "1080p" : "1440p"
@@ -154,6 +164,7 @@ struct Configuration: Codable, Equatable {
     }
     var supportsJitter: Bool { renderMode == "1080p" && outputSize == "1440p" }
     func resolution(tall: Bool) -> String {
+        if seriesX { return "2880 × 1620 native" }
         if output == Self.nativeQHD { return "2560 × 1440 native" }
         if output == Self.ultraHD { return "1920 × 1088  →  3840 × 2160" }
         if tall {
@@ -167,13 +178,15 @@ struct Configuration: Codable, Equatable {
         let input = renderMode == "quality" ? "1280 × 720" : renderMode == "960p" ? "1712 × 960" : "1920 × 1080"
         return input + (outputSize == "1080p" ? "  →  1920 × 1080" : "  →  2560 × 1440")
     }
-    var generated: Bool { !native && frames && diagnostics == "Off" }
+    var generated: Bool { supportsGeneration && frames && diagnostics == "Off" }
     func summary(tall: Bool) -> String {
+        if seriesX { return "1620p  ·  Full reflections  ·  \(generated ? "2× frames" : "Real frames")" }
         if output == Self.nativeQHD { return fullReflections ? "1440p  ·  Full reflections  ·  Real frames" : "1440p  ·  Native  ·  Real frames" }
         let mode = !native && outputSize != "1440p" ? "MetalFX" : output
         return "\(displaySize(tall: tall))  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
     }
     func displaySize(tall: Bool) -> String {
+        if seriesX { return "1620p" }
         if output == Self.nativeQHD { return "1440p" }
         if output == Self.ultraHD { return "4K" }
         return tall ? (outputSize == "1080p" ? "1200p" : "1600p") : outputSize
@@ -194,7 +207,10 @@ struct Configuration: Codable, Equatable {
         if fence { a.append("--fence-probe") }
         if let anisotropy { a += ["--anisotropy",String(anisotropy)] }
         if let drawDistance { a += ["--draw-distance",String(drawDistance)] }
-        if output == Self.nativeQHD && fullReflections && options.verified == true {
+        if seriesX {
+            a += ["--console", "series-x", "--reflection-trial", "--full-reflections"]
+        }
+        else if output == Self.nativeQHD && fullReflections && options.verified == true {
             a += ["--reflection-trial", "--full-reflections"]
         }
         else if options.verified == true && action == "--play" { a.append("--verified-renderer") }
@@ -364,7 +380,7 @@ struct DriveReport: Decodable {
             if meshPrune { args.append("--mesh-prune") }
             let p = command(args)
             let quiet = p.arguments?.contains("--no-play-log") == true
-            let canRollBack = !hasNativePackage && action == "--play" && options.verified != true && files.fileExists(atPath:rollback.path)
+            let canRollBack = !config.seriesX && !hasNativePackage && action == "--play" && options.verified != true && files.fileExists(atPath:rollback.path)
             p.standardOutput = handle
             p.standardError = handle
             p.terminationHandler = { process in

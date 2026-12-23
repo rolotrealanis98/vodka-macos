@@ -88,6 +88,7 @@ struct Coast: View {
 }
 
 struct Poster: View {
+    var seriesX = false
     var body: some View {
         ZStack {
             Coast()
@@ -98,7 +99,7 @@ struct Poster: View {
                 Spacer()
                 Text("GRAND THEFT").tracking(-1)
                 Text("AUTO VI").tracking(-1)
-                Text("SERIES S   /   CROSSARCH").font(.system(size:11,weight:.bold)).tracking(2)
+                Text(seriesX ? "SERIES X   /   CROSSARCH" : "SERIES S   /   CROSSARCH").font(.system(size:11,weight:.bold)).tracking(2)
                     .foregroundStyle(coral).padding(.top,14)
             }.font(.system(size:48,weight:.black).width(.condensed)).italic()
                 .frame(maxWidth:.infinity,alignment:.leading).padding(30).padding(.top,18)
