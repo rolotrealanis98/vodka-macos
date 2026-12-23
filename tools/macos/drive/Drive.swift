@@ -292,6 +292,30 @@ struct DriveReport: Decodable {
         didSet { if !preview { UserDefaults.standard.set(try? JSONEncoder().encode(config), forKey: "drive") } }
     }
     @Published var busy = false
+    @Published var playStage: String?
+    var showLauncher: ((Bool) -> Void)?
+    private var tracking: Task<Void,Never>?
+
+    private func trackPlay() {
+        playStage = "Checking graphics"
+        tracking = Task { @MainActor in
+            let marker = lock.appendingPathComponent("stage")
+            while !Task.isCancelled {
+                try? await Task.sleep(for:.milliseconds(500))
+                guard !Task.isCancelled, let value = try? String(contentsOf:marker,encoding:.utf8) else { continue }
+                if value == "preload" {
+                    if playStage != "Preparing shaders" { playStage = "Preparing shaders" }
+                } else if let pid = Int32(value) {
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                        playStage = "In game"
+                        showLauncher?(false)
+                        return
+                    }
+                    if playStage != "Starting game" { playStage = "Starting game" }
+                }
+            }
+        }
+    }
     @Published var tab = "Graphics"
     @Published var readiness: Readiness?
     @Published var reviewing = false
@@ -388,7 +412,12 @@ struct DriveReport: Decodable {
                 try? handle.close()
                 try? files.removeItem(at: lock)
                 Task { @MainActor in
+                    self.tracking?.cancel()
+                    self.tracking = nil
+                    let hidden = self.playStage == "In game"
+                    self.playStage = nil
                     self.busy = false
+                    if hidden { self.showLauncher?(true) }
                     self.failed = !success
                     if !success && canRollBack {
                         self.options.verified = true
@@ -402,6 +431,7 @@ struct DriveReport: Decodable {
             busy = true
             status = action == "--play" ? (options.preload ? "Preloading or playing" : "Starting or playing") : action == "--probe" ? "Checking runtime…" : "Preparing shaders…"
             try p.run()
+            if action == "--play" { trackPlay() }
         } catch {
             if acquired { try? files.removeItem(at: lock) }
             busy = false; failed = true; status = error.localizedDescription

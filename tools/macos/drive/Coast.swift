@@ -87,9 +87,35 @@ struct Coast: View {
     }
 }
 
+// Loaded locally, never shipped with the launcher sources.
+private let splash = NSImage(contentsOf:home.appendingPathComponent("gta-vi/game/xbs_splash.png"))
+
 struct Poster: View {
     var seriesX = false
     var body: some View {
+        if let splash {
+            GeometryReader { bounds in
+                let h = bounds.size.width * 1.44
+                ZStack(alignment:.bottom) {
+                    ink
+                    Image(nsImage:splash).resizable().scaledToFill()
+                        .offset(x:h*0.042)
+                        .frame(width:bounds.size.width,height:h).clipped()
+                        .mask(LinearGradient(stops:[.init(color:.clear,location:0),
+                            .init(color:.black,location:0.09),.init(color:.black,location:0.86),
+                            .init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
+                        .frame(maxHeight:.infinity)
+                        .accessibilityLabel("Grand Theft Auto VI")
+                    Text(seriesX ? "SERIES X   /   CROSSARCH" : "SERIES S   /   CROSSARCH")
+                        .font(.system(size:11,weight:.bold)).italic().tracking(2)
+                        .foregroundStyle(coral).padding(.bottom,24)
+                }.clipped()
+            }
+        } else {
+            fallback
+        }
+    }
+    private var fallback: some View {
         ZStack {
             Coast()
             LinearGradient(stops:[.init(color:.clear,location:0.58),.init(color:ink,location:0.94)],
@@ -107,12 +133,43 @@ struct Poster: View {
     }
 }
 
+struct LaunchScreen: View {
+    let stage: String
+    let summary: String
+    var body: some View {
+        VStack(spacing:0) {
+            if let splash {
+                Image(nsImage:splash).resizable().scaledToFit().accessibilityLabel("Grand Theft Auto VI")
+            } else {
+                Coast()
+            }
+            HStack(spacing:16) {
+                if stage == "In game" {
+                    Image(systemName:"gamecontroller.fill").foregroundStyle(coral)
+                } else {
+                    ProgressView().controlSize(.regular)
+                }
+                VStack(alignment:.leading,spacing:5) {
+                    Text(stage).font(.title2.bold())
+                    Text(summary).foregroundStyle(Color(rgb:0xbfb9ce))
+                }
+                Spacer()
+                Button("Minimize") { NSApp.keyWindow?.miniaturize(nil) }
+            }.padding(.horizontal,32).frame(maxHeight:.infinity)
+        }.background(ink).foregroundStyle(.white).environment(\.colorScheme,.dark)
+    }
+}
+
 struct Icon: View {
     var body: some View {
         ZStack {
-            Coast()
-            Text("V").font(.system(size:690,weight:.black)).italic().foregroundStyle(.white)
-                .shadow(color:ink,radius:0,x:0,y:20).offset(x:-35)
+            if let splash {
+                Image(nsImage:splash).resizable().scaledToFill().offset(x:35)
+            } else {
+                Coast()
+                Text("V").font(.system(size:690,weight:.black)).italic().foregroundStyle(.white)
+                    .shadow(color:ink,radius:0,x:0,y:20).offset(x:-35)
+            }
         }.frame(width:824,height:824).clipShape(RoundedRectangle(cornerRadius:184))
             .frame(width:1024,height:1024)
     }

@@ -12,6 +12,14 @@ struct Launcher: View {
     let muted = Color(rgb:0xbfb9ce)
 
     var body: some View {
+        if let stage = session.playStage {
+            LaunchScreen(stage:stage,summary:config.summary(tall:session.tall))
+        } else {
+            settings
+        }
+    }
+
+    private var settings: some View {
         HStack(spacing:0) {
             Poster(seriesX:config.seriesX).frame(width:362)
             VStack(alignment:.leading,spacing:18) {
@@ -401,14 +409,16 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow"] {
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow","GraphicsX","GraphicsXNarrow","Preload","Playing"] {
+                if tab == "Preload" { model.playStage = "Preparing shaders" }
+                if tab == "Playing" { model.playStage = "In game" }
                 model.tab = tab.hasPrefix("Graphics") ? "Graphics" : tab
                 if tab.hasPrefix("Graphics4K") { model.config = Configuration(25) }
                 if tab == "GraphicsQHD" { model.config = Configuration(26) }
                 if tab == "GraphicsGrid" { model.config = Configuration(27) }
                 if tab.hasPrefix("GraphicsDistance") { model.config = Configuration(28) }
                 if tab.hasPrefix("GraphicsX") { model.config = Configuration(29) }
-                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","GraphicsX","Usage"].contains(tab) ? 830 : 800
+                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","GraphicsX","Usage","Preload"].contains(tab) ? 830 : 800
                 let height:CGFloat = width == 830 ? 620 : 600
                 let sample = Readiness(rows:[
                     .init(name:"Blender",system:false,count:1,ram:8.2,cpu:148,gpu:57),
@@ -557,7 +567,11 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:830,height:620),
                           styleMask:[.titled,.closable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
-        window.title = "VODKA"
+        window.title = "Grand Theft Auto VI"
+        session.showLauncher = { [weak self] show in
+            guard let window = self?.window, !window.isMiniaturized else { return }
+            if show { window.orderFront(nil) } else { window.orderOut(nil) }
+        }
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named:.darkAqua)

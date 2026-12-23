@@ -154,6 +154,9 @@ if [ "${1:-}" = run ]; then
     fi
     . "$ROOT/tools/macos/pad.sh"
     vodka_start_pad || echo 'Switch Pro helper unavailable. Continuing with Wine input.' >&2
+    if [ -n "${VODKA_PLAY_STAGE:-}" ]; then
+        printf '%s' "$$" > "$VODKA_PLAY_STAGE" || :
+    fi
 fi
 for arg do
     shift

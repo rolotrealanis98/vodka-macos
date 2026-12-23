@@ -51,6 +51,10 @@ def reflection_trial(midpoint=False):
     expected = ("e1154a94eb81ff33d3c186df2532d0075bbd2a1d6750b0526c0262844953a49e" if midpoint else
                 "6c56f55d6654af1d03a07c64526ee109459b9c5cf8b4723c4cf957728b2ec189")
     folder = ROOT.parent/"builds/vodka"/revision
+    if midpoint and (folder.parent/"159662e1-ui"/"build.json").is_file():
+        revision = "159662e1-ui"
+        folder = folder.parent/revision
+        expected = "117ddd2d224cd14f5596cbc2dd0e13f107bdbc20e3527dde0a266a4b607af282"
     manifest = folder/"build.json"
     if setup.digest(manifest) != expected:
         raise ValueError("Reflection trial manifest changed.")
@@ -681,7 +685,12 @@ def main(argv=None):
         if args.gpu_times:
             log = home/f"gpu-times-{time.time_ns()}.log"
             print("GPU timing run: compare pass costs, not overall FPS.", flush=True)
+        stage = HOME/"launch.lock"/"stage"
+        if stage.parent.is_dir():
+            env["VODKA_PLAY_STAGE"] = str(stage)
         if args.prewarm:
+            if "VODKA_PLAY_STAGE" in env:
+                stage.write_text("preload")
             print("Prewarming shaders and pipelines before launch. This can take a long time.", flush=True)
             # The prewarm subcommand includes this prefix's captured shader containers.
             # Run it with the same executable, device, settings and cache as play.
