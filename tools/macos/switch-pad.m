@@ -2,6 +2,8 @@
 // The launcher creates a private file for this process and the game.
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <math.h>
@@ -14,6 +16,54 @@ typedef struct {
     uint32_t end;
 } State;
 _Static_assert(sizeof(State) == 40, "pad transport size");
+
+// The shell execs Wine, so the parent PID identifies this game even when
+// several apps use MetalSharp's bundle ID. Never own Cmd-Q in another app.
+static BOOL gameActive(pid_t game) {
+    return game > 1 && getppid() == game &&
+        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == game;
+}
+
+static void quitShortcut(pid_t game) {
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    __block EventHotKeyRef key = NULL;
+    void (^update)(NSNotification *) = ^(NSNotification *note) {
+        if (!gameActive(game)) {
+            if (key) UnregisterEventHotKey(key);
+            key = NULL;
+        } else if (!key) {
+            EventHotKeyID ident = { 'VODK', 1 };
+            OSStatus status = RegisterEventHotKey(kVK_ANSI_Q, cmdKey, ident,
+                                                   GetEventDispatcherTarget(), 0, &key);
+            if (status) {
+                key = NULL;
+                fprintf(stderr, "VODKA: Cmd-Q unavailable (%d)\n", (int)status);
+            }
+        }
+    };
+    [workspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:update];
+    update(nil);
+}
+
+static void handleQuit(pid_t game) {
+    EventTypeSpec type = { kEventClassKeyboard, kEventHotKeyPressed };
+    EventRef event;
+    if (ReceiveNextEvent(1, &type, kEventDurationNoWait, true, &event) != noErr) return;
+    EventHotKeyID ident = {0};
+    GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof ident, NULL, &ident);
+    ReleaseEvent(event);
+    if (ident.signature != 'VODK' || ident.id != 1 || !gameActive(game)) return;
+
+    // Wine taskkill without /F posts WM_CLOSE in the inherited private
+    // prefix. VODKA suspends the title and drains saves before exiting.
+    NSTask *request = [NSTask new];
+    request.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.environment[@"WINE"]];
+    request.arguments = @[@"taskkill.exe", @"/IM", @"vodka.exe"];
+    NSError *error = nil;
+    if (![request launchAndReturnError:&error])
+        fprintf(stderr, "VODKA: Cmd-Q failed: %s\n", error.localizedDescription.UTF8String);
+}
 
 static GCController *controller(void) {
     for (GCController *pad in GCController.controllers) {
@@ -67,6 +117,11 @@ int main(int argc, char **argv) {
         int fd = test ? -1 : open(argv[1], O_WRONLY | O_NOFOLLOW);
         if (!test && fd == -1) { perror("pad file"); return 1; }
         pid_t parent = getppid();
+        BOOL shortcut = !test && getenv("VODKA_COMPARE_BIN") && getenv("WINE") && getenv("WINEPREFIX");
+        if (shortcut) {
+            [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
+            quitShortcut(parent);
+        }
         GCController.shouldMonitorBackgroundEvents = YES;
         [GCController controllers];
         __block BOOL profileChanged = NO;
@@ -84,6 +139,7 @@ int main(int argc, char **argv) {
         while (test ? deadline.timeIntervalSinceNow > 0 : (parent > 1 && parent == getppid())) {
             @autoreleasepool {
                 [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:online ? .008 : .125]];
+                if (shortcut) handleQuit(parent);
                 GCExtendedGamepad *g = controller().extendedGamepad;
                 State s = readPad(g, ++sequence);
                 if (s.connected && (!online || profileChanged)) reportLayout(g);

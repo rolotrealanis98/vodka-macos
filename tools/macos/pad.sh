@@ -6,7 +6,7 @@ vodka_pad_tool() {
     src="$ROOT/tools/macos/switch-pad.m"
     if [ ! -x "$pad_tool" ] || [ "$src" -nt "$pad_tool" ]; then
         mkdir -p "$ROOT/target/macos"
-        /usr/bin/clang -O2 -Wall -fobjc-arc -framework GameController -framework Foundation \
+        /usr/bin/clang -O2 -Wall -fobjc-arc -framework GameController -framework AppKit -framework Carbon \
             "$src" -o "$pad_tool" || return 1
     fi
 }
