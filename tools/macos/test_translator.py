@@ -430,11 +430,20 @@ class Comparison(unittest.TestCase):
                 self.assertEqual([int(int(n)*scale/grid + 0.5)*grid for n in output.split("x")], expected)
                 self.assertEqual(env["LARP_MACOS_PREWARM"], "traversal")
                 self.assertNotIn("LARP_MACOS_EXACT_1080P", env)
+            t.main([*args, "--output", "4k", "--render-mode", "1080p", "--real-frames",
+                    "--fps", "60", "--line-aa", "--fine-textures", "--learn-stalls"])
+            uhd = run.call_args.kwargs["env"]
+            self.assertEqual(probe.call_args.args[0]["VODKA_RETINA"], "Y")
+            self.assertEqual(uhd["LARP_RESOLUTION"], "3840x2160")
+            self.assertEqual(uhd["LARP_UPSCALER_SCALE"], "0.5")
+            self.assertEqual(uhd["LARP_FRAME_GENERATION"], "off")
+            self.assertEqual(uhd["LARP_FRAME_RATE"], "60")
             for mode, fps, size in [("960p", "40", [1712,960]), ("quality", "40", [1280,720]),
                                     ("960p", "60", [1712,960])]:
                 t.main([*args, "--output", "1080p", "--render-mode", mode, "--real-frames",
                         "--fps", fps, "--line-aa", "--soft-textures", "--learn-stalls"])
                 perf = run.call_args.kwargs["env"]
+                self.assertEqual(probe.call_args.args[0]["VODKA_RETINA"], "N")
                 self.assertEqual(perf["LARP_FRAME_RATE"], fps)
                 self.assertEqual(perf["LARP_FRAME_GENERATION"], "off")
                 self.assertEqual(perf["LARP_RT"], "hardware")

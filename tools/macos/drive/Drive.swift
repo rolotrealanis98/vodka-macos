@@ -25,7 +25,7 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
              "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native",
-             "Performance Ultra"]
+             "Performance Ultra", "MetalFX 4K"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -84,10 +84,17 @@ struct Configuration: Codable, Equatable {
     static let fastOutput = "720p → 1080p"
     static let fineOutput = "1008p → 1080p"
     static let fullOutput = "MetalFX · 1080p"
-    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4", fullOutput, fineOutput, performanceOutput, fastOutput]
+    static let ultraHD = "1080p → 4K"
+    static let outputs = ["Native", "MetalFX", balancedOutput, "FSR 4", ultraHD, fullOutput, fineOutput, performanceOutput, fastOutput]
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
+        if preset == 25 {
+            self = Configuration(24)
+            output = Self.ultraHD
+            fps = 60
+            return
+        }
         let number = preset == 16 ? 8 : preset >= 17 ? 7 : preset
         if preset >= 17 {
             output = preset == 18 ? Self.fastOutput : Self.performanceOutput
@@ -126,7 +133,8 @@ struct Configuration: Codable, Equatable {
     var title: String { preset.map { names[$0-1] } ?? "Custom" }
     var native: Bool { output == "Native" }
     var outputSize: String {
-        native || [Self.performanceOutput, Self.fastOutput, Self.fineOutput, Self.fullOutput].contains(output) ? "1080p" : "1440p"
+        if output == Self.ultraHD { return "4k" }
+        return native || [Self.performanceOutput, Self.fastOutput, Self.fineOutput, Self.fullOutput].contains(output) ? "1080p" : "1440p"
     }
     var renderMode: String {
         if native { return "native" }
@@ -136,6 +144,7 @@ struct Configuration: Codable, Equatable {
     }
     var supportsJitter: Bool { renderMode == "1080p" && outputSize == "1440p" }
     func resolution(tall: Bool) -> String {
+        if output == Self.ultraHD { return "1920 × 1088  →  3840 × 2160" }
         if tall {
             if native { return "1920 × 1200 native" }
             let input = ["quality":"1152 × 720", "960p":"1536 × 960", "1008p":"1616 × 1008"][renderMode] ?? "1728 × 1088"
@@ -149,11 +158,12 @@ struct Configuration: Codable, Equatable {
     }
     var generated: Bool { !native && frames && diagnostics == "Off" }
     func summary(tall: Bool) -> String {
-        let mode = !native && outputSize == "1080p" ? "MetalFX" : output
+        let mode = !native && outputSize != "1440p" ? "MetalFX" : output
         return "\(displaySize(tall: tall))  ·  \(mode)  ·  \(generated ? "2× frames" : "Real frames")"
     }
     func displaySize(tall: Bool) -> String {
-        tall ? (outputSize == "1080p" ? "1200p" : "1600p") : outputSize
+        if output == Self.ultraHD { return "4K" }
+        return tall ? (outputSize == "1080p" ? "1200p" : "1600p") : outputSize
     }
     func arguments(_ action: String, options: PlayOptions = PlayOptions()) -> [String] {
         var a = ["--compare-runtime","crossarch","--thread-qos","--no-effects","--wine",wine.path,
@@ -246,7 +256,7 @@ struct DriveReport: Decodable {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey:"playOptions") }
     }
     @Published var config: Configuration {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(config), forKey: "drive") }
+        didSet { if !preview { UserDefaults.standard.set(try? JSONEncoder().encode(config), forKey: "drive") } }
     }
     @Published var busy = false
     @Published var tab = "Graphics"

@@ -25,6 +25,7 @@ RENDER_SCALES = {
     "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889",
               "1008p": "0.93333333", "1080p": "1.0"},
     "1440p": {"960p": "0.66666667", "1080p": "0.75"},
+    "4k": {"1080p": "0.5"},  # 1920x1088 on the renderer's 16-pixel tile grid.
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
 KERNELS = ROOT / "target/macos/arm64ec/vodka_arm64ec.dll"
@@ -110,6 +111,9 @@ if [ "$VODKA_COMPARE_TRANSLATOR" = crossarch ]; then
     if [ -n "${VODKA_FULLSCREEN_CAPTURE:-}" ]; then
         "$WINE" reg.exe add 'HKCU\Software\Wine\AppDefaults\vodka.exe\Mac Driver' \
             /v CaptureDisplaysForFullscreen /t REG_SZ /d "$VODKA_FULLSCREEN_CAPTURE" /f
+        # Wine reads RetinaMode for the entire private prefix, not AppDefaults.
+        "$WINE" reg.exe add 'HKCU\Software\Wine\Mac Driver' \
+            /v RetinaMode /t REG_SZ /d "$VODKA_RETINA" /f
     fi
 fi
 exec "$WINE" "$1"
@@ -201,7 +205,7 @@ def main(argv=None):
     parser.add_argument("--output", choices=tuple(OUTPUT_SIZES), default="720p",
                         help="Series S output size (1440p requires --render-mode 960p or 1080p)")
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
-                        help="select the internal render scale for 1080p or 1440p output")
+                        help="select the internal render scale for 1080p, 1440p or 4k output")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
     texture = parser.add_mutually_exclusive_group()
     texture.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
@@ -557,6 +561,10 @@ def main(argv=None):
                    LARP_TEST_WINEPREFIX=str(bench/"prefix"),
                    LARP_CACHE_DIR="Z:" + str((bench/cache).parent).replace("/", "\\"))
     if arm and args.play:
+        # Expose physical pixels on a 4K display running at 1920x1080 points.
+        # Clear the persisted setting when returning to a lower output.
+        env["VODKA_RETINA"] = "Y" if args.output == "4k" else "N"
+        print(f"Wine Retina mode: {env['VODKA_RETINA']}", flush=True)
         # Keep borderless windows under macOS Spaces. Explicitly clear the
         # immersive capture setting persisted by earlier single-display launches.
         env["VODKA_FULLSCREEN_CAPTURE"] = "N"

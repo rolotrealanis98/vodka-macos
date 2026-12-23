@@ -391,9 +391,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow"] {
-                model.tab = tab
-                let width:CGFloat = ["Graphics","Usage"].contains(tab) ? 830 : 800
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow"] {
+                model.tab = tab.hasPrefix("Graphics4K") ? "Graphics" : tab
+                if tab.hasPrefix("Graphics4K") { model.config = Configuration(25) }
+                let width:CGFloat = ["Graphics","Graphics4K","Usage"].contains(tab) ? 830 : 800
                 let height:CGFloat = width == 830 ? 620 : 600
                 let sample = Readiness(rows:[
                     .init(name:"Blender",system:false,count:1,ram:8.2,cpu:148,gpu:57),
@@ -448,6 +449,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             var reference = Configuration(22)
             reference.textureCacheGB = 24
             var ultra = Configuration(24)
+            var uhd = ultra
+            uhd.fps = 60
+            uhd.output = Configuration.ultraHD
+            precondition(uhd == Configuration(25) && uhd.outputSize == "4k" && uhd.renderMode == "1080p")
             let restoredUltra = try JSONDecoder().decode(Configuration.self,from:JSONEncoder().encode(ultra))
             precondition(restoredUltra == ultra)
             for action in ["--play","--prepare-only"] {
