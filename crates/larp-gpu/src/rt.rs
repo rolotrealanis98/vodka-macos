@@ -5251,6 +5251,25 @@ mod build_batch_tests {
     }
 
     #[test]
+    fn untransformed_positions_keep_the_last_live_transform_binding() {
+        let mut last = None;
+        let mut views = None;
+        for (vertex, transform, expected, bind) in [
+            (0x1004, 0, 0x1004, true),
+            (0x2008, 0, 0x1004, false),
+            (0x3000, 0x9010, 0x9010, true),
+            (0x4000, 0, 0x9010, false),
+            (0x5000, 0x9014, 0x9014, false),
+            (0x6000, 0x9040, 0x9040, true),
+        ] {
+            let tf = super::position_transform(&mut last, transform, vertex);
+            assert_eq!(tf, expected);
+            assert_eq!(changed_position_views(&mut views, [vertex & !15, 0, tf & !15, 0])[2], bind);
+        }
+        assert_eq!(super::position_transform(&mut None, 0, 0xa000), 0xa000);
+    }
+
+    #[test]
     fn instance_dispatches_bind_once_and_wait_for_prior_work_or_a_reused_array() {
         let mut instances = InstanceBatch::default();
         assert_eq!(instances.push(0x1000, false), (true, InstanceWait::PriorWork));
@@ -5458,6 +5477,7 @@ fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, A
     copies.triangles.bind(l);
     let align = |a: u64| (a & !15, (a & 15) as u32);
     let mut previous_views = None;
+    let mut transform_view = None;
     let mut written = crate::host::FastSet::default();
     for (k, range) in writes {
         if !written.insert(range.at) {
@@ -5485,7 +5505,7 @@ fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, A
             let any = if t.VertexBuffer.StartAddress != 0 { t.VertexBuffer.StartAddress } else { copies.gpu };
             let (vb, vbias) = align(any);
             let (ib, ibias) = align(if index_size != 0 && t.IndexBuffer != 0 { t.IndexBuffer } else { any });
-            let (tf, tbias) = align(if t.Transform3x4 != 0 { t.Transform3x4 } else { any });
+            let (tf, tbias) = align(position_transform(&mut transform_view, t.Transform3x4, any));
             let groups = triangles.div_ceil(64).clamp(1, MOST_GROUPS);
             let constants = [
                 triangles,
@@ -5531,6 +5551,15 @@ fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, A
         POS[X_WRITTEN].fetch_add(1, Ordering::Relaxed);
         POS[X_TRIANGLES].fetch_add(u64::from(first), Ordering::Relaxed);
     }
+}
+
+// Adapted from mathiash98/vodka-macos 6db4b179. TRIANGLES never reads t2
+// without a transform. The list keeps the inputs alive for this recording.
+fn position_transform(last: &mut Option<u64>, transform: u64, fallback: u64) -> u64 {
+    if transform != 0 {
+        *last = Some(transform);
+    }
+    *last.get_or_insert(fallback)
 }
 
 fn changed_position_views(previous: &mut Option<[u64; 4]>, current: [u64; 4]) -> [bool; 4] {
