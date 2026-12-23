@@ -19,7 +19,8 @@ class SaveSync(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.profile = Path(temp.name)
+        # macOS exposes /private/var through the /var symlink.
+        self.profile = Path(temp.name).resolve()
         self.saves = self.profile/sync.SAVE
         self.local = slot(self.saves, b"original")
         self.peer = slot(self.profile/"peer", b"remote")

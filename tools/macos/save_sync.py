@@ -44,11 +44,11 @@ def idle(profile):
         lock.rmdir()
 
 
-def inspect(folder, payload=False):
+def inspect(folder, payload=False, only=None):
     """Accept only complete versioned containers. Exclude device preferences."""
     require(folder.is_dir() and not folder.is_symlink(), "No local story save. Save in game first.")
     slots = {}
-    for container in sorted(folder.iterdir()):
+    for container in ([only] if only is not None else sorted(folder.iterdir())):
         if not container.name.startswith(("SARC", "Player")):
             continue
         match = CONTAINER.fullmatch(container.name)
@@ -175,8 +175,10 @@ def copy_progress(profile, name, source=None):
     private_tree(profile/"data")
     source = source or profile/SAVE
     single = CONTAINER.fullmatch(source.name) and source.name.startswith("SARC")
-    private_tree(source)
     require(single or source.name == SAVE.name, "Choose a SARC slot or the folder containing your slots.")
+    private_tree(source)
+    if single:
+        inspect(source.parent, only=source)
     stage = Path(tempfile.mkdtemp(dir=root, prefix=".copy-"))
     try:
         # Start with local controls/settings. Never copy plugins or arbitrary
