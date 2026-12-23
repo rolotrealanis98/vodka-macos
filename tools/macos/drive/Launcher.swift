@@ -370,6 +370,42 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let session = Session()
     var window: NSWindow!
 
+    static func installMenus(_ app:NSApplication) {
+        let bar = NSMenu()
+        func menu(_ title:String) -> NSMenu {
+            let submenu = NSMenu(title:title)
+            bar.addItem(withTitle:title,action:nil,keyEquivalent:"").submenu = submenu
+            return submenu
+        }
+        let name = "GTA VI Launcher"
+        let application = menu(name)
+        application.addItem(withTitle:"About \(name)",action:#selector(NSApplication.orderFrontStandardAboutPanel(_:)),keyEquivalent:"")
+        application.addItem(.separator())
+        let services = NSMenu(title:"Services")
+        application.addItem(withTitle:"Services",action:nil,keyEquivalent:"").submenu = services
+        app.servicesMenu = services
+        application.addItem(.separator())
+        application.addItem(withTitle:"Hide \(name)",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        application.addItem(withTitle:"Hide Others",action:#selector(NSApplication.hideOtherApplications(_:)),keyEquivalent:"h").keyEquivalentModifierMask = [.option,.command]
+        application.addItem(withTitle:"Show All",action:#selector(NSApplication.unhideAllApplications(_:)),keyEquivalent:"")
+        application.addItem(.separator())
+        application.addItem(withTitle:"Quit \(name)",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        menu("File").addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        let edit = menu("Edit")
+        edit.addItem(withTitle:"Undo",action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:"Redo",action:Selector(("redo:")),keyEquivalent:"z").keyEquivalentModifierMask = [.shift,.command]
+        edit.addItem(.separator())
+        edit.addItem(withTitle:"Cut",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:"Copy",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:"Paste",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:"Select All",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let windows = menu("Window")
+        windows.addItem(withTitle:"Minimize",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+        windows.addItem(withTitle:"Bring All to Front",action:#selector(NSApplication.arrangeInFront(_:)),keyEquivalent:"")
+        app.windowsMenu = windows
+        app.mainMenu = bar
+    }
+
     static func render<V: View>(_ view:V, to path:String) throws {
         let renderer = ImageRenderer(content:view)
         guard let image = renderer.cgImage,
@@ -380,8 +416,20 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() throws {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
         let args = CommandLine.arguments
+        if args.dropFirst().first?.hasPrefix("--") == true { app.setActivationPolicy(.accessory) }
+        if args.last == "--check-menu" {
+            installMenus(app)
+            let items = app.mainMenu!.items.flatMap { $0.submenu?.items ?? [] }
+            for (key,action) in [("q",#selector(NSApplication.terminate(_:))),("h",#selector(NSApplication.hide(_:))),
+                                 ("w",#selector(NSWindow.performClose(_:))),("m",#selector(NSWindow.performMiniaturize(_:))),
+                                 ("v",#selector(NSText.paste(_:)))] {
+                precondition(items.contains { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == .command && $0.action == action })
+            }
+            precondition(Bundle.main.object(forInfoDictionaryKey:"LSUIElement") as? Bool != true)
+            precondition(app.target(forAction:#selector(NSApplication.terminate(_:))) as? NSApplication === app)
+            return
+        }
         if args.last == "--check-mods" {
             try ModLibrary.check()
             return
@@ -580,6 +628,8 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let delegate = DriveApp()
+        app.setActivationPolicy(.regular)
+        installMenus(app)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
@@ -606,6 +656,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowShouldClose(_ sender:NSWindow) -> Bool { !session.busy }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { !session.busy }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil); return true
     }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
