@@ -499,7 +499,10 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
 const UI_SIZE: usize = 0x92D7924;
 const HUD_UPDATE: usize = 0x590C90; // per-wrapper update (rcx = wrapper): viewport re-apply, Advance, display
 const HUD_HASHES: [u32; 2] = [0x944FA9D9, 0x3D88F3F5]; // joaat("hud"), joaat("minimap") at [[wrapper+0xb0]]
-pub const HUD_MEM: usize = 0x2000;
+// WinMac f8a7fb56: writes to the thread slots must not invalidate translated
+// HUD instructions on the same 16 KiB Mac page (TranslationCacheJit).
+const HUD_CODE: usize = 0x4000;
+pub const HUD_MEM: usize = 2 * HUD_CODE;
 /// Bytes for the moved page array of the page pool (its qword per 64 KB page; 0x20000 pages = 8 GB).
 pub const PAGES_MEM: usize = 0x100000;
 // Every instruction that loads UI_SIZE (+0 or +4) through a rip-relative operand, with its bytes.
@@ -559,14 +562,14 @@ impl Asm {
 
 /// The HUD stub page at RVA `at`: (its bytes, the jumps into it). Page layout: 8 thread ids (threads inside a
 /// hud/minimap update), the scaled UI size (+0x20), the switch byte (+0x28, 0 unless changed live with
-/// notes/tools/vp.py), then code. Switch 0: every read of the UI size returns the scaled size; the game then sizes
+/// notes/tools/vp.py), then code on a separate page. Switch 0: every read of the UI size returns the scaled size; the game then sizes
 /// every movie's render target and viewport for it and draws it back over the screen. 1: everything native.
 /// 2: like 0, but only threads inside a hud/minimap update.
 fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
     let (tids, gs, off) = (at, at + 0x20, at + 0x28);
     let r = |v: f64| v.round() as u32;
     let mut a = Asm { at, c: vec![0; 0x20], labels: vec![], fix: vec![] };
-    a.d(r(w as f64 * k)).d(r(h as f64 * k)).c.resize(0x80, 0);
+    a.d(r(w as f64 * k)).d(r(h as f64 * k)).c.resize(HUD_CODE, 0);
     // chk: ZF = the current thread is in a hud/minimap update. Keeps every register but the flags.
     a.l("chk").b("50").b("658b042548000000"); // push rax; mov eax, gs:[0x48] (thread id)
     for i in 0..8 { a.b("3b05").to(tids + 4 * i).j("0f84", "chk_y"); }
@@ -1217,6 +1220,21 @@ mod tests {
         let cfg = r#"<Game><Identity Name="x" Publisher="CN=y" Version="1.0.2.1" /><ExecutableList Version="9"/>"#;
         assert_eq!(super::identity_version(cfg).as_deref(), Some("1.0.2.1"));
         assert_eq!(super::offsets(&(1..=10).collect::<Vec<_>>()), "0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8 and 2 more");
+    }
+
+    #[test]
+    fn hud_update_executes_on_a_separate_page_from_its_thread_slots() {
+        let at = 0xd0f0000;
+        let (bytes, sites) = super::hud_stubs(2880, 1620, 4.0 / 3.0, at);
+        assert_eq!(&bytes[0x20..0x28], &super::hex("000f000070080000"));
+        assert!(bytes[0x28..0x4000].iter().all(|&b| b == 0));
+        let (_, _, jump) = sites.iter().find(|p| p.0 == super::HUD_UPDATE).unwrap();
+        let displacement = i32::from_le_bytes(jump[1..5].try_into().unwrap());
+        let entry = (super::HUD_UPDATE + 5).wrapping_add_signed(displacement as isize) - at;
+        assert!((0x4000..bytes.len()).contains(&entry));
+        let lea = bytes.windows(3).position(|w| w == [0x48, 0x8d, 0x1d]).unwrap();
+        let slots = i32::from_le_bytes(bytes[lea + 3..lea + 7].try_into().unwrap());
+        assert_eq!((lea + 7).wrapping_add_signed(slots as isize), 0);
     }
 
     #[test]
