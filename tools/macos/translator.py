@@ -80,6 +80,26 @@ def lighting_pack():
     return pack
 
 
+def play_bin(home, data, arm64ec):
+    """Keep the VISE controller adapter next to a copy-specific runner only."""
+    normal = home/"bin"
+    if data is None or not (data.parent/"vise").is_dir():
+        return normal
+    folder = data.parent/"vise"
+    if arm64ec:
+        raise ValueError("The Free Roam trainer requires the x64 renderer.")
+    for name, digest in {
+        "xinput1_4.dll": "08359304fa3d924b9d0a73d32f9c16ebe27b3843f3f2a52a190901f6ac3a843e",
+        "vise_core.dll": "8e641290aebf516e4e10d52fa46ba48d5a5fdf8c528e8936376d9a52ed12a1e4",
+    }.items():
+        if not (folder/name).is_file() or setup.digest(folder/name) != digest:
+            raise ValueError("Free Roam requires the verified VISE 0.9.8 runner files.")
+    bindings = normal/"bindings.ini"
+    if bindings.is_file() and not (folder/"bindings.ini").exists():
+        shutil.copy2(bindings, folder/"bindings.ini")
+    return folder
+
+
 def fullscreen_output(output, scale, display):
     # Series S native pools cover 2560x1440 but not 2560x1600.
     if output == "2560x1440" and float(scale) == 1:
@@ -668,7 +688,11 @@ def main(argv=None):
         return
     # Keep NGX detection markers, compiler DLL, bindings and mods separate from
     # the normal executable. A comparison never loads the user's mods.
-    private_bin = home/"bin"
+    roam = save_sync.roam_data(HOME, args.free_roam) if args.free_roam is not None else None
+    private_bin = play_bin(home, roam, args.arm64ec)
+    trainer = private_bin != home/"bin"
+    if trainer:
+        env["WINEDLLOVERRIDES"] = "xinput1_4=b"  # Shader preparation only.
     private_bin.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=private_bin) as temp:
         staged = Path(temp)/"vodka.exe"
@@ -695,8 +719,8 @@ def main(argv=None):
         return
     if args.play:
         # Only explicit play uses normal progress. Wine and caches stay private.
-        if args.free_roam is not None:
-            data = save_sync.roam_data(HOME, args.free_roam)
+        if roam is not None:
+            data = roam
             env["LARP_MODS_DIR"] = "Z:" + str(HOME/"free-roam/mods").replace("/", "\\")
         else:
             data = HOME/"data"
@@ -787,6 +811,9 @@ def main(argv=None):
         log = home/"game.log"
         if args.gpu_times:
             env.update(LARP_CARD_TIMES="1", LARP_PASS_TIMES="1")
+    if trainer:
+        env["WINEDLLOVERRIDES"] = "xinput1_4=n,b"
+        print("Free Roam: VISE 0.9.8 enabled for this copy only.", flush=True)
     if not args.no_play_log:
         print(f"Recording {variant} to {log}", flush=True)
     with (open(os.devnull, "wb") if args.no_play_log else log.open("xb")) as stream:

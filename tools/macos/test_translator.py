@@ -13,6 +13,19 @@ import translator as t
 
 
 class Comparison(unittest.TestCase):
+    def test_trainer_is_scoped_to_one_copy_and_rejects_unverified_adapters(self):
+        home = self.root/"play"
+        copy = self.root/"copies"/"drive"
+        (copy/"vise").mkdir(parents=True)
+        (copy/"vise/xinput1_4.dll").write_bytes(b"unrecognized")
+        self.assertEqual(t.play_bin(home, None, False), home/"bin")
+        self.assertEqual(t.play_bin(home, copy.parent/"other/data", False), home/"bin")
+        with self.assertRaisesRegex(ValueError, "verified VISE"):
+            t.play_bin(home, copy/"data", False)
+        with self.assertRaisesRegex(ValueError, "x64"):
+            t.play_bin(home, copy/"data", True)
+        self.assertFalse((home/"bin/xinput1_4.dll").exists())
+
     def test_full_preload_orders_only_drawn_depth_keys_by_maximum_wait(self):
         a, b, c, d = [ch * 32 for ch in "abcd"]
         (self.root/"drawn-pipelines.txt").write_text(f"{a}\n{b}\n{c}\n")
