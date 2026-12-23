@@ -24,13 +24,16 @@ struct Launcher: View {
             Poster(seriesX:config.seriesX).frame(width:362)
             VStack(alignment:.leading,spacing:18) {
                 HStack {
-                    Text("Launch profile").font(.title2.bold())
+                    Text("GTA VI Launcher").font(.system(size:23,weight:.bold,design:.rounded))
                     Spacer()
-                    Button("Save as…") { session.saveProfile() }
-                        .buttonStyle(.plain).foregroundStyle(coral).disabled(session.busy)
-                    Divider().frame(height:14)
-                    Button("Reset to Drive") { session.config = Configuration() }
-                        .buttonStyle(.plain).foregroundStyle(coral).disabled(session.busy)
+                    Menu {
+                        Button("Save profile as…",systemImage:"bookmark") { session.saveProfile() }
+                        Button("Reset to Drive",systemImage:"arrow.counterclockwise") { session.config = Configuration() }
+                    } label: {
+                        Image(systemName:"ellipsis.circle").font(.title2).foregroundStyle(muted)
+                            .frame(width:28,height:28)
+                    }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                        .accessibilityLabel("Profile actions").help("Profile actions").disabled(session.busy)
                 }
                 Menu {
                     if !session.saved.isEmpty {
@@ -61,7 +64,13 @@ struct Launcher: View {
                         Image(systemName:"steeringwheel").font(.system(size:25)).foregroundStyle(coral)
                         VStack(alignment:.leading,spacing:3) {
                             Text(session.currentName ?? config.title).font(.headline).lineLimit(1)
-                            Text(config.summary(tall:session.tall)).foregroundStyle(muted)
+                            Group {
+                                if config.seriesX, let distance = config.drawDistance {
+                                    Text("Full reflections  ·  \(distance)% draw distance")
+                                } else {
+                                    Text(config.summary(tall:session.tall))
+                                }
+                            }.foregroundStyle(muted).lineLimit(1)
                         }
                         Spacer()
                         Image(systemName:"chevron.up.chevron.down")
@@ -151,7 +160,7 @@ struct Launcher: View {
 
     var graphics: some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack { Text("Upscaling"); Spacer(); Picker("Upscaling",selection:$session.config.output) {
+            HStack { Text("Resolution & scaling"); Spacer(); Picker("Resolution & scaling",selection:$session.config.output) {
                 ForEach(Configuration.outputs,id:\.self) { output in
                     Text(session.tall ? output.replacingOccurrences(of:"→ 1080p",with:"→ 1200p") : output).tag(output)
                 }
@@ -219,7 +228,7 @@ struct Launcher: View {
             setting("Gameplay logs",Binding(get:{session.options.logging || config.diagnostics != "Off"},
                                            set:{session.options.logging = $0}))
                 .disabled(config.diagnostics != "Off")
-            Text(config.diagnostics == "Off" ? "F9 cycles the VODKA HUD. Metal uses Apple’s overlay." : "Diagnostics require logs. Turn them off in Tuning.")
+            Text(config.diagnostics == "Off" ? "F9 cycles the in-game HUD. Metal uses Apple’s overlay." : "Diagnostics require logs. Turn them off in Tuning.")
                 .font(.callout).foregroundStyle(muted)
             Divider()
             setting("Preload before play",$session.options.preload)
@@ -567,7 +576,7 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:830,height:620),
                           styleMask:[.titled,.closable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
-        window.title = "Grand Theft Auto VI"
+        window.title = "GTA VI Launcher"
         session.showLauncher = { [weak self] show in
             guard let window = self?.window, !window.isMiniaturized else { return }
             if show { window.orderFront(nil) } else { window.orderOut(nil) }

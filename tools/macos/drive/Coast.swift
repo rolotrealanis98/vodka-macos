@@ -95,19 +95,19 @@ struct Poster: View {
     var body: some View {
         if let splash {
             GeometryReader { bounds in
-                let h = bounds.size.width * 1.44
+                let h = bounds.size.width * 1.50
                 ZStack(alignment:.bottom) {
                     ink
                     Image(nsImage:splash).resizable().scaledToFill()
                         .offset(x:h*0.042)
                         .frame(width:bounds.size.width,height:h).clipped()
-                        .mask(LinearGradient(stops:[.init(color:.clear,location:0),
-                            .init(color:.black,location:0.09),.init(color:.black,location:0.86),
-                            .init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
+                        .mask(LinearGradient(stops:[.init(color:.clear,location:0.032),
+                            .init(color:.black,location:0.15),.init(color:.black,location:0.82),
+                            .init(color:.clear,location:0.968)],startPoint:.top,endPoint:.bottom))
                         .frame(maxHeight:.infinity)
                         .accessibilityLabel("Grand Theft Auto VI")
-                    Text(seriesX ? "SERIES X   /   CROSSARCH" : "SERIES S   /   CROSSARCH")
-                        .font(.system(size:11,weight:.bold)).italic().tracking(2)
+                    Text(seriesX ? "SERIES X" : "SERIES S")
+                        .font(.system(size:11,weight:.semibold)).tracking(2)
                         .foregroundStyle(coral).padding(.bottom,24)
                 }.clipped()
             }
@@ -121,11 +121,10 @@ struct Poster: View {
             LinearGradient(stops:[.init(color:.clear,location:0.58),.init(color:ink,location:0.94)],
                            startPoint:.top,endPoint:.bottom)
             VStack(alignment:.leading,spacing:0) {
-                Text("VODKA").font(.system(size:32,weight:.black)).italic().tracking(-1)
                 Spacer()
                 Text("GRAND THEFT").tracking(-1)
                 Text("AUTO VI").tracking(-1)
-                Text(seriesX ? "SERIES X   /   CROSSARCH" : "SERIES S   /   CROSSARCH").font(.system(size:11,weight:.bold)).tracking(2)
+                Text(seriesX ? "SERIES X" : "SERIES S").font(.system(size:11,weight:.bold)).tracking(2)
                     .foregroundStyle(coral).padding(.top,14)
             }.font(.system(size:48,weight:.black).width(.condensed)).italic()
                 .frame(maxWidth:.infinity,alignment:.leading).padding(30).padding(.top,18)
