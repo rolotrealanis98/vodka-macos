@@ -167,6 +167,14 @@ struct Launcher: View {
                     ForEach(Configuration.Detail.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).fixedSize().tint(Color(rgb:0xab4162))
             }.help("Fine favors sharper distant textures. Choose Original or Soft if details shimmer in motion.")
+            HStack {
+                Text("Draw distance")
+                Spacer()
+                Picker("Draw distance",selection:$session.config.drawDistance) {
+                    Text("Game default").tag(nil as Int?)
+                    ForEach([100,125,150],id:\.self) { Text("\($0)%").tag(Optional($0)) }
+                }.labelsHidden().pickerStyle(.menu)
+            }.help("Controls how far objects and grass keep their detail. Game default uses your F10 setting.")
             setting("Directional line smoothing",$session.config.lines)
             setting("Vertical sync",$session.config.vsync)
         }.toggleStyle(.switch).disabled(session.busy)
@@ -392,12 +400,13 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if args.count == 3 && args[1] == "--preview" {
             let model = Session(preview:true)
-            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid"] {
+            for tab in Launcher.tabs + ["Usage","UsageNarrow","Graphics4K","Graphics4KNarrow","GraphicsQHD","GraphicsGrid","GraphicsDistance","GraphicsDistanceNarrow"] {
                 model.tab = tab.hasPrefix("Graphics") ? "Graphics" : tab
                 if tab.hasPrefix("Graphics4K") { model.config = Configuration(25) }
                 if tab == "GraphicsQHD" { model.config = Configuration(26) }
                 if tab == "GraphicsGrid" { model.config = Configuration(27) }
-                let width:CGFloat = ["Graphics","Graphics4K","Usage"].contains(tab) ? 830 : 800
+                if tab.hasPrefix("GraphicsDistance") { model.config = Configuration(28) }
+                let width:CGFloat = ["Graphics","Graphics4K","GraphicsDistance","Usage"].contains(tab) ? 830 : 800
                 let height:CGFloat = width == 830 ? 620 : 600
                 let sample = Readiness(rows:[
                     .init(name:"Blender",system:false,count:1,ram:8.2,cpu:148,gpu:57),
@@ -496,6 +505,10 @@ final class DriveApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(qhd.joined(separator:" ").contains("--output 1440p --render-mode native --fps 60"))
             let grid = Configuration(27).arguments("--play",options:rollbackOptions)
             precondition(grid.contains("--reflection-trial") && grid.contains("--full-reflections") && !grid.contains("--verified-renderer"))
+            var distance = Configuration(28)
+            precondition(distance.arguments("--play",options:rollbackOptions).joined(separator:" ").contains("--draw-distance 125"))
+            distance.drawDistance = nil
+            precondition(distance.arguments("--play",options:rollbackOptions) == grid)
             ultra.fullReflections = true
             let fallback = ultra.arguments("--play", options:rollbackOptions)
             precondition(fallback.contains("--verified-renderer") && !fallback.contains("--full-reflections"))

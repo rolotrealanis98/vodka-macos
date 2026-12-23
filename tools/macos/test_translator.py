@@ -486,8 +486,12 @@ class Comparison(unittest.TestCase):
             (trial.parent/"shader-replace").mkdir()
             trial.write_bytes(binary.read_bytes() + b" LARP_FULL_REFLECTIONS")
             with patch.object(t, "reflection_trial", return_value=trial):
-                t.main([*qhd, "--reflection-trial", "--full-reflections"])
+                t.main([*qhd, "--reflection-trial", "--full-reflections", "--draw-distance", "125"])
             grid = run.call_args.kwargs["env"]
+            self.assertNotIn("LARP_DRAW_SCALE", env)
+            self.assertEqual(grid["LARP_DRAW_SCALE"], "125%")
+            self.assertNotIn("LARP_CROWD_DENSITY", grid)
+            self.assertNotIn("LARP_TRAFFIC_DENSITY", grid)
             self.assertEqual(grid["LARP_FULL_REFLECTIONS"], "1")
             self.assertEqual(grid["LARP_DATA_DIR"], env["LARP_DATA_DIR"])
             self.assertNotEqual(grid["WINEPREFIX"], env["WINEPREFIX"])

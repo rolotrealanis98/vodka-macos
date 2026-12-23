@@ -25,7 +25,8 @@ let names = ["Native 1080p", "MetalFX", "MetalFX · 2×", "GPU timing",
              "Jitter · normal", "Jitter · reversed", "Fence probe", "Barrier tuning",
              "Shared HUD", "FSR 4 · 2×", "FSR 4", "Balanced", "Performance", "Performance · 720p",
              "Performance HD", "Performance HD+", "HD+ · 1008p", "HD+ · 1080p", "HD+ Native",
-             "Performance Ultra", "MetalFX 4K", "Native 1440p", "1440p · Reflection trial"]
+             "Performance Ultra", "MetalFX 4K", "Native 1440p", "1440p · Reflection trial",
+             "1440p · Extended distance"]
 
 // Session preferences follow the player across presets. Keep old saved
 // configurations decodable and avoid renaming a profile on a HUD change.
@@ -47,6 +48,7 @@ struct Configuration: Codable, Equatable {
     var diagnostics = "Off"
     var textureCacheGB: Int?
     var anisotropy: Int?
+    var drawDistance: Int?
     private var fullGrid: Bool?
     var fullReflections: Bool {
         get { fullGrid == true }
@@ -90,6 +92,11 @@ struct Configuration: Codable, Equatable {
     static let modes = ["Off", "GPU timing", "Normal jitter", "Reversed jitter"]
 
     init(_ preset: Int = 8) {
+        if preset == 28 {
+            self = Configuration(27)
+            drawDistance = 125
+            return
+        }
         if (25...27).contains(preset) {
             self = Configuration(24)
             output = preset == 25 ? Self.ultraHD : Self.nativeQHD
@@ -186,6 +193,7 @@ struct Configuration: Codable, Equatable {
         if vsync { a.append("--vsync") }
         if fence { a.append("--fence-probe") }
         if let anisotropy { a += ["--anisotropy",String(anisotropy)] }
+        if let drawDistance { a += ["--draw-distance",String(drawDistance)] }
         if output == Self.nativeQHD && fullReflections && options.verified == true {
             a += ["--reflection-trial", "--full-reflections"]
         }

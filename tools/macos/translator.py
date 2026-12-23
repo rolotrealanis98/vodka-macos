@@ -232,6 +232,8 @@ def main(argv=None):
     parser.add_argument("--fence-probe", action="store_true", help="probe near-ready Mac fences before sleeping")
     parser.add_argument("--anisotropy", type=int, choices=(2, 4, 8, 16), help="minimum filtering on eligible samplers")
     parser.add_argument("--full-reflections", action="store_true", help="trace water and glass at full detail without Ultra GI")
+    parser.add_argument("--draw-distance", type=int, choices=(100, 125, 150),
+                        help="object and grass detail distance as a percentage of the title default")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
     parser.add_argument("--reflection-trial", action="store_true", help="isolated x64 native 1440p full-reflection trial")
     parser.add_argument("--validate-options", action="store_true", help=argparse.SUPPRESS)
@@ -428,6 +430,8 @@ def main(argv=None):
         overrides["LARP_MACOS_FAST_WAIT"] = "1"
     if args.anisotropy:
         overrides["LARP_ANISOTROPY"] = str(args.anisotropy)
+    if args.draw_distance is not None:
+        overrides["LARP_DRAW_SCALE"] = f"{args.draw_distance}%"
     if args.full_reflections:
         overrides["LARP_FULL_REFLECTIONS"] = "1"
     if args.streaming:
