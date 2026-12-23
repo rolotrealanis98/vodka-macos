@@ -557,6 +557,22 @@ class Comparison(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][3:5], ["--console", "series-x"])
             self.assertNotEqual(x["WINEPREFIX"], grid["WINEPREFIX"])
             self.assertNotEqual(x["VODKA_COMPARE_BIN"], grid["VODKA_COMPARE_BIN"])
+            copy = self.root/"visual-copy"
+            copy.mkdir()
+            (copy/"visuals-3773650d").touch()
+            with patch.object(t, "reflection_trial", return_value=trial), \
+                    patch.object(t.save_sync, "roam_data", return_value=copy/"data"), \
+                    patch.object(t, "checked_renderer", return_value=trial) as visual:
+                t.main([*qhd, "--reflection-trial", "--full-reflections", "--draw-distance", "125",
+                        "--console", "series-x", "--free-roam", "a"*32, "--prewarm"])
+                visual.assert_called_once()
+                for call in run.call_args_list[-2:]:
+                    env = call.kwargs["env"]
+                    self.assertEqual(env["LARP_WEATHER_FIX"], "1")
+                    self.assertEqual(Path(env["VODKA_COMPARE_BIN"]), copy/"bin")
+                    self.assertNotEqual(env["LARP_DATA_DIR"], x["LARP_DATA_DIR"])
+                    self.assertEqual(env["LARP_RESOLUTION"], x["LARP_RESOLUTION"])
+                self.assertNotIn("LARP_WEATHER_FIX", x)
             for key in ("LARP_RESOLUTION", "LARP_UPSCALER_SCALE", "LARP_FRAME_GENERATION",
                         "LARP_FULL_REFLECTIONS", "LARP_DRAW_SCALE", "LARP_SHADER_REPLACE", "LARP_DATA_DIR"):
                 self.assertEqual(x[key], grid[key])

@@ -57,6 +57,10 @@ def reflection_trial(midpoint=False):
         revision = "159662e1-ui"
         folder = folder.parent/revision
         expected = "117ddd2d224cd14f5596cbc2dd0e13f107bdbc20e3527dde0a266a4b607af282"
+    return checked_renderer(folder, expected)
+
+
+def checked_renderer(folder, expected):
     manifest = folder/"build.json"
     if setup.digest(manifest) != expected:
         raise ValueError("Reflection trial manifest changed.")
@@ -66,7 +70,7 @@ def reflection_trial(midpoint=False):
     if (setup.digest(exe) != package["sha256"] or
             {str(p.relative_to(folder)): setup.digest(p) for p in pack.rglob("*") if p.is_file()} != package["files"]):
         raise ValueError("Reflection trial executable or matching shaders changed.")
-    print(f"Reflection trial: x64 {revision}, {session_report.shader_count(pack)} active shaders per layout.", flush=True)
+    print(f"Reflection trial: x64 {folder.name}, {session_report.shader_count(pack)} active shaders per layout.", flush=True)
     return exe
 
 
@@ -427,10 +431,18 @@ def main(argv=None):
         parser.error("--run needs a new pair name using letters, numbers, underscores or hyphens")
     if args.free_roam is not None and not args.play:
         parser.error("--free-roam requires --play")
+    roam = save_sync.roam_data(HOME, args.free_roam) if args.free_roam is not None else None
+    visual = roam is not None and (roam.parent/"visuals-3773650d").is_file()
+    if visual:
+        if args.console != "series-x" or not (midpoint or series_x_qhd):
+            parser.error("Choose Series X Quality or Smooth for the lighting and weather copy.")
+        binary_path = checked_renderer(ROOT.parent/"builds/vodka/3773650d",
+                                       "9fd87a1571cff059802044c901ef00db7ea003e64a2dc74a59a54a3a71bc6f6c")
+        print("Free Roam: shadow tiles, local lighting and dynamic weather enabled.", flush=True)
     if args.lighting_trial and not (args.console == "series-x" and (midpoint or series_x_qhd)
                                     and (args.play or args.motion or args.check)):
         parser.error("--lighting-trial requires a native Series X play, check or motion run")
-    trial_pack = lighting_pack() if args.lighting_trial and not args.validate_options else None
+    trial_pack = lighting_pack() if args.lighting_trial and not args.validate_options and not visual else None
     if trial_pack:
         print("Lighting comparison: material curve and nine-sample shadow average (af9f0e27).", flush=True)
     if args.validate_options:
@@ -489,6 +501,8 @@ def main(argv=None):
     # Use the same scheduling request on both sides of a comparison. Never
     # inherit WINE_THREAD_QOS or change Wine's regular launcher environment.
     overrides = {"WINE_THREAD_QOS": "1"} if args.thread_qos else {}
+    if visual:
+        overrides["LARP_WEATHER_FIX"] = "1"
     if args.frame_priority:
         overrides["LARP_MACOS_FRAME_PRIORITY"] = "1"
     overrides["LARP_FRAME_RATE"] = args.fps
@@ -688,12 +702,13 @@ def main(argv=None):
         return
     # Keep NGX detection markers, compiler DLL, bindings and mods separate from
     # the normal executable. A comparison never loads the user's mods.
-    roam = save_sync.roam_data(HOME, args.free_roam) if args.free_roam is not None else None
-    private_bin = play_bin(home, roam, args.arm64ec)
-    trainer = private_bin != home/"bin"
+    private_bin = roam.parent/"bin" if visual else play_bin(home, roam, args.arm64ec)
+    trainer = not visual and private_bin != home/"bin"
     if trainer:
         env["WINEDLLOVERRIDES"] = "xinput1_4=b"  # Shader preparation only.
     private_bin.mkdir(exist_ok=True)
+    if visual and (home/"bin/bindings.ini").is_file() and not (private_bin/"bindings.ini").exists():
+        shutil.copy2(home/"bin/bindings.ini", private_bin/"bindings.ini")
     with tempfile.TemporaryDirectory(dir=private_bin) as temp:
         staged = Path(temp)/"vodka.exe"
         shutil.copy2(binary_path, staged)
