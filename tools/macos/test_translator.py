@@ -284,6 +284,18 @@ class Comparison(unittest.TestCase):
             self.assertEqual(first["LARP_CACHE_DIR"], second["LARP_CACHE_DIR"])
             self.assertEqual((Path(second["LARP_MACOS_HOME"])/"data/save").read_bytes(), b"save")
             self.assertEqual((self.root/"data/save").read_bytes(), b"save")
+            binary.write_bytes(b"VODKA_COMPARE_TRANSLATOR LARP_MACOS_MOTION LARP_FULL_REFLECTIONS")
+            with patch.object(t, "reflection_trial", return_value=binary):
+                t.main(["crossarch", "--wine", "arm", "--run", "route4k", "--motion", "candidate",
+                        "--console", "series-x", "--reflection-trial", "--full-reflections", "--real-frames",
+                        "--streaming", "--output", "4k", "--render-mode", "native", "--gpu-times", "--prewarm"])
+            bench = run.call_args.kwargs["env"]
+            self.assertNotEqual(bench["LARP_CACHE_DIR"], second["LARP_CACHE_DIR"])
+            self.assertEqual(bench["LARP_CARD_TIMES"], "1")
+            self.assertEqual(bench["VODKA_RETINA"], "Y")
+            self.assertEqual(bench["LARP_LAZY_PIPELINES"], "0")
+            self.assertNotIn("LARP_DATA_DIR", bench)
+            self.assertEqual((Path(bench["LARP_MACOS_HOME"])/"data/save").read_bytes(), b"save")
             binary.write_bytes(b"VODKA_COMPARE_TRANSLATOR")
 
             dll = self.root/"vodka_arm64ec.dll"

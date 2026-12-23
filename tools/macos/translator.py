@@ -336,7 +336,7 @@ def main(argv=None):
         parser.error("native 4K requires Series X")
     if args.reflection_trial:
         if (args.translator != CROSS or args.verified_renderer or args.native_host or args.arm64ec
-                or not (args.play or args.prepare_only or args.check) or not args.full_reflections
+                or not (args.play or args.prepare_only or args.check or args.motion) or not args.full_reflections
                 or args.output not in ("1440p", "4k") or args.render_mode != "native"):
             parser.error("--reflection-trial requires CrossArch, full reflections and native 1440p or Series X native 4K")
         variant = "crossarch-reflections"
@@ -353,8 +353,8 @@ def main(argv=None):
     if args.temporal_test and not ((args.play or args.check) and args.real_frames and
                                    args.output == "1440p" and args.render_mode == "1080p" and not args.gpu_times):
         parser.error("--temporal-test needs 1080p to 1440p real-frame play or check without GPU profiling")
-    if args.gpu_times and not (args.play or args.check):
-        parser.error("--gpu-times requires --play or --check")
+    if args.gpu_times and not (args.play or args.check or args.motion):
+        parser.error("--gpu-times requires --play, --motion or --check")
     if args.learn_stalls and (not args.play or args.prewarm):
         parser.error("--learn-stalls requires selective --play without --prewarm")
     if args.output == "1440p" and not args.render_mode:
@@ -599,6 +599,10 @@ def main(argv=None):
     env.update(overrides)
     if args.motion:
         bench = home if args.native_host else HOME/"motion16"
+        if args.reflection_trial:
+            bench = HOME/("motion-reflections-" + args.console)
+            if args.prewarm:
+                env["LARP_LAZY_PIPELINES"] = "0"
         if args.native_host and args.prewarm and not (bench/cache).exists():
             shutil.copytree(pair/"history", bench/cache)
         else:
@@ -606,7 +610,7 @@ def main(argv=None):
         env.update(LARP_MACOS_MOTION=args.motion, WINEPREFIX=str(bench/"prefix"),
                    LARP_TEST_WINEPREFIX=str(bench/"prefix"),
                    LARP_CACHE_DIR="Z:" + str((bench/cache).parent).replace("/", "\\"))
-    if arm and args.play:
+    if arm and (args.play or (args.motion and args.reflection_trial)):
         # Expose physical pixels on a 4K display running at 1920x1080 points.
         # Clear the persisted setting when returning to a lower output.
         high_res = args.output == "4k" or (args.output == "1440p" and args.render_mode == "native")
@@ -731,6 +735,8 @@ def main(argv=None):
             (home/"data").rmdir()
         shutil.copytree(pair/"seed", home/"data")
         log = home/"game.log"
+        if args.gpu_times:
+            env.update(LARP_CARD_TIMES="1", LARP_PASS_TIMES="1")
     if not args.no_play_log:
         print(f"Recording {variant} to {log}", flush=True)
     with (open(os.devnull, "wb") if args.no_play_log else log.open("xb")) as stream:
