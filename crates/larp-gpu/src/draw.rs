@@ -390,7 +390,6 @@ fn inc_promoted_table_srv(idx: usize) {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn promoted_srv_report(frames: f64) {
     let s: [f64; 12] = std::array::from_fn(|i| PROMOTED_SRV_STATS[i].swap(0, Ordering::Relaxed) as f64 / frames);
     if s.iter().sum::<f64>() > 0.0 {
