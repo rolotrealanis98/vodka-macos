@@ -314,22 +314,29 @@ struct Launcher: View {
     }
 
     var tools: some View {
-        VStack(alignment:.leading,spacing:14) {
-            Text("MetalSharp Wine \(wine == wine16 ? 16 : 17)   ·   GPTK 4.0b4").foregroundStyle(muted)
+        VStack(alignment:.leading,spacing:11) {
+            Button { session.importSaves() } label: {
+                Label("Import saves from \(session.peerName)…",systemImage:"arrow.down.circle")
+            }.controlSize(.large).disabled(session.busy)
+            link("Save backups","clock.arrow.circlepath",profile.appendingPathComponent("save-backups"))
+            link("Saved games","folder",profile.appendingPathComponent("data"))
+            Button { session.openMods() } label: {
+                HStack { Label("Mods folder",systemImage:"puzzlepiece.extension"); Spacer(); Image(systemName:"arrow.up.right") }
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(coral).disabled(session.busy)
+                .help("The active renderer loads .asi and .dll files from this folder on the next launch.")
+            Divider()
             HStack {
                 Button("Test runtime") { session.run("--probe") }
                 Button("Prepare shaders") { session.run("--prepare-only") }
             }.controlSize(.large).disabled(session.busy)
-            Divider()
             if files.fileExists(atPath:rollback.path) {
                 setting("Use verified renderer for Play",Binding(get:{session.options.verified == true},
                     set:{session.options.verified = $0})).toggleStyle(.switch).disabled(session.busy || config.seriesX)
                     .help("Use the verified translation-only renderer on the next launch. Full-detail reflections require the new build.")
             }
-            link("Saved games","folder",profile.appendingPathComponent("data"))
-            link("Session logs","chart.xyaxis.line",playHome)
+            link("Session logs","chart.xyaxis.line",session.gameFolder)
             link("Launcher log","doc.text",logFile)
-            link("Rollback backups","clock.arrow.circlepath",profile.appendingPathComponent("replay-01"))
         }
     }
 

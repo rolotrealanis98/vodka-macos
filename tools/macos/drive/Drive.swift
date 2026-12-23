@@ -353,6 +353,27 @@ struct DriveReport: Decodable {
         return ["Quality": Configuration(29), "Smooth": smooth]
     }
     var currentName: String? { choices.keys.sorted().first { choices[$0] == config } }
+    var gameFolder: URL {
+        let args = config.arguments("--play", options:options)
+        if args.contains("--reflection-trial") {
+            return playHome.deletingLastPathComponent().appendingPathComponent(
+                config.seriesX ? "crossarch-reflections-series-x" : "crossarch-reflections")
+        }
+        if args.contains("--verified-renderer") {
+            return playHome.deletingLastPathComponent().appendingPathComponent("crossarch")
+        }
+        return playHome
+    }
+    func openMods() {
+        let folder = gameFolder.appendingPathComponent("bin/mods")
+        do {
+            try files.createDirectory(at:folder,withIntermediateDirectories:true)
+            guard NSWorkspace.shared.open(folder) else { throw CocoaError(.fileReadUnknown) }
+        } catch {
+            failed = true
+            status = "Could not open the mods folder."
+        }
+    }
     func saveProfile() {
         let alert = NSAlert()
         alert.messageText = "Save a custom profile"
