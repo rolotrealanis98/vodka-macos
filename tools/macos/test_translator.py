@@ -296,6 +296,21 @@ class Comparison(unittest.TestCase):
             self.assertEqual(bench["LARP_LAZY_PIPELINES"], "0")
             self.assertNotIn("LARP_DATA_DIR", bench)
             self.assertEqual((Path(bench["LARP_MACOS_HOME"])/"data/save").read_bytes(), b"save")
+            mid = ["crossarch", "--wine", "arm", "--motion", "candidate", "--reflection-trial",
+                   "--full-reflections", "--streaming", "--output", "1620p", "--render-mode", "native"]
+            with self.assertRaises(SystemExit):
+                t.main(mid + ["--run", "series-s"])
+            mid += ["--console", "series-x", "--run", "midpoint"]
+            with self.assertRaisesRegex(ValueError, "intermediate output"):
+                t.main(mid)
+            binary.write_bytes(binary.read_bytes() + b" LARP_MACOS_EXPECT_SHADERS 2880x1620")
+            with patch.object(t.session_report, "shader_count", return_value=95):
+                t.main(mid)
+            fg = run.call_args.kwargs["env"]
+            self.assertEqual(fg["LARP_RESOLUTION"], "2880x1620")
+            self.assertEqual(fg["LARP_UPSCALER_SCALE"], "1.0")
+            self.assertEqual(fg["LARP_FRAME_GENERATION"], "2x")
+            self.assertEqual(fg["VODKA_RETINA"], "Y")
             binary.write_bytes(b"VODKA_COMPARE_TRANSLATOR")
 
             dll = self.root/"vodka_arm64ec.dll"

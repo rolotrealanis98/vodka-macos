@@ -19,12 +19,14 @@ from rates import plain_line
 ROOT = setup.ROOT
 HOME = setup.HOME
 PROFILE = "macdev"
-OUTPUT_SIZES = {**setup.OUTPUT_SIZES, "1440p": "2560x1440"}
+MIDPOINTS = {"1512p": "2688x1512", "1620p": "2880x1620", "1800p": "3200x1800"}
+OUTPUT_SIZES = {**setup.OUTPUT_SIZES, "1440p": "2560x1440", **MIDPOINTS}
 # Both 960p profiles round to 1712x960 on the same 16-pixel tile grid.
 RENDER_SCALES = {
     "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889",
               "1008p": "0.93333333", "1080p": "1.0"},
     "1440p": {"960p": "0.66666667", "1080p": "0.75", "native": "1.0"},
+    **{mode: {"native": "1.0"} for mode in MIDPOINTS},
     "4k": {"1080p": "0.5", "native": "1.0"},  # Half scale rounds to 1920x1088.
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
@@ -225,7 +227,7 @@ def main(argv=None):
     parser.add_argument("--output", choices=tuple(OUTPUT_SIZES), default="720p",
                         help="output size (1440p requires --render-mode 960p, 1080p or native)")
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
-                        help="select the internal render scale for 1080p, 1440p or 4k output")
+                        help="select internal render scale; Series X intermediate sizes require native")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
     texture = parser.add_mutually_exclusive_group()
     texture.add_argument("--soft-textures", action="store_true", help="reduce fine texture shimmer with a +0.5 mip bias")
@@ -320,7 +322,10 @@ def main(argv=None):
         args.full_reflections = False
     if args.benchmark_profile and (not args.motion or args.output != "1080p" or args.render_mode not in ("1080p", "native")):
         parser.error("Benchmark profiles require --motion at native 1080p")
-    if args.motion and (args.translator != CROSS or not args.run or not args.real_frames
+    midpoint = args.output in MIDPOINTS
+    if midpoint and not (args.console == "series-x" and args.render_mode == "native" and args.motion):
+        parser.error("Intermediate sizes require Series X native motion trials")
+    if args.motion and (args.translator != CROSS or not args.run or not (args.real_frames or midpoint)
                         or args.fullscreen or args.arm64ec or not args.streaming or args.hud == "metal"):
         parser.error("--motion needs windowed crossarch --run, --streaming and --real-frames")
     if args.arm64ec:
@@ -337,10 +342,11 @@ def main(argv=None):
     if args.reflection_trial:
         if (args.translator != CROSS or args.verified_renderer or args.native_host or args.arm64ec
                 or not (args.play or args.prepare_only or args.check or args.motion) or not args.full_reflections
-                or args.output not in ("1440p", "4k") or args.render_mode != "native"):
+                or args.output not in ("1440p", "4k", *MIDPOINTS) or args.render_mode != "native"):
             parser.error("--reflection-trial requires CrossArch, full reflections and native 1440p or Series X native 4K")
         variant = "crossarch-reflections"
-        if not args.validate_options:
+        # The pinned reflection renderer predates these output choices.
+        if not args.validate_options and not midpoint:
             binary_path = reflection_trial()
     if args.console == "series-x":
         if not args.reflection_trial:
@@ -493,9 +499,9 @@ def main(argv=None):
             overrides["LARP_DLSS_JITTER"] = "negate"
     if args.render_mode == "1080p" and args.output == "1440p":
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
-    if args.render_mode == "native" and args.output in ("1440p", "4k"):
+    if args.render_mode == "native" and args.output in ("1440p", "4k", *MIDPOINTS):
         overrides["LARP_UPSCALER"] = "dlss"
-    if native_4k and not args.real_frames:
+    if (native_4k or midpoint) and not args.real_frames:
         overrides.update(LARP_MVFG_FALLBACK="0", LARP_PANEL_SCALE="75")
     if args.render_mode in ("960p", "1008p", "1080p"):
         overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
@@ -531,6 +537,8 @@ def main(argv=None):
                     raise ValueError("Expected the ARM64EC VODKA host, not an x64 or helper build.")
             exact_preload = binary.find(b"LARP_MACOS_EXACT_DRAWS") >= 0
             strict_pack = binary.find(b"LARP_MACOS_EXPECT_SHADERS") >= 0
+            if midpoint and (not strict_pack or binary.find(OUTPUT_SIZES[args.output].encode()) < 0):
+                raise ValueError("Rebuild the x64 renderer with intermediate output sizes.")
             if args.benchmark_profile and binary.find(b"LARP_MACOS_ROUTE") < 0:
                 raise ValueError("Rebuild for benchmark profile support.")
             if args.motion and binary.find(b"LARP_MACOS_MOTION") < 0:
@@ -613,7 +621,7 @@ def main(argv=None):
     if arm and (args.play or (args.motion and args.reflection_trial)):
         # Expose physical pixels on a 4K display running at 1920x1080 points.
         # Clear the persisted setting when returning to a lower output.
-        high_res = args.output == "4k" or (args.output == "1440p" and args.render_mode == "native")
+        high_res = midpoint or args.output == "4k" or (args.output == "1440p" and args.render_mode == "native")
         env["VODKA_RETINA"] = "Y" if high_res else "N"
         print(f"Wine Retina mode: {env['VODKA_RETINA']}", flush=True)
         # Keep borderless windows under macOS Spaces. Explicitly clear the

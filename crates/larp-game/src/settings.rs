@@ -410,7 +410,10 @@ pub const SETTINGS: &[Setting] = &[
             c("3840x2160", size(3840, 2160)),
             c("3456x2234", size(3456, 2234)),
             c("3440x1440", size(3440, 1440)),
+            c("3200x1800", size(3200, 1800)),
             c("3024x1964", size(3024, 1964)),
+            c("2880x1620", size(2880, 1620)),
+            c("2688x1512", size(2688, 1512)),
             c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
             c("1920x1200", size(1920, 1200)),
@@ -938,7 +941,7 @@ mod tests {
             // Only offer unlisted sizes covered by the hosted patches.
             if !title_lists(w, h) {
                 assert!(
-                    w * 10 == h * 16 || matches!((w, h), (3440, 1440) | (3024, 1964) | (3456, 2234)),
+                    w * 10 == h * 16 || w * 9 == h * 16 || matches!((w, h), (3440, 1440) | (3024, 1964) | (3456, 2234)),
                     "{w}x{h}"
                 );
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
