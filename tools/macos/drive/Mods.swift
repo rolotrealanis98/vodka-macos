@@ -120,11 +120,16 @@ private struct ModIssue: LocalizedError {
     init(_ message:String) { errorDescription = message }
 }
 
+private final class ModSelection: ObservableObject {
+    @Published var multiplayer = false
+    @Published var items = [ModFile]()
+    @Published var message = ""
+}
+
 struct ModsView: View {
     @ObservedObject var session: Session
-    @State private var multiplayer = false
-    @State private var items = [ModFile]()
-    @State private var message = ""
+    @StateObject private var selection = ModSelection()
+    private var multiplayer: Bool { selection.multiplayer }
     private let muted = Color(rgb:0xbfb9ce)
     private var library: ModLibrary {
         let base = multiplayer
@@ -133,15 +138,15 @@ struct ModsView: View {
         return ModLibrary(folder:base.appendingPathComponent("bin/mods"),multiplayer:multiplayer)
     }
     private var rows: [ModFile] {
-        guard session.preview, session.tab != "ModsEmpty" else { return items }
+        guard session.preview, session.tab != "ModsEmpty" else { return selection.items }
         return ["CameraTools.asi","Lighting and weather presets.dll","ViceHook.dll"].enumerated().map {
             ModFile(url:library.folder.appendingPathComponent($0.element),enabled:$0.offset != 1)
         }
     }
     private func refresh() {
         guard !session.preview else { return }
-        do { items = try library.entries(); message = "" }
-        catch { items = []; message = error.localizedDescription }
+        do { selection.items = try library.entries(); selection.message = "" }
+        catch { selection.items = []; selection.message = error.localizedDescription }
     }
     private func change(_ action:() throws -> Void) {
         do {
@@ -153,7 +158,7 @@ struct ModsView: View {
             _ = try library.entries()
             try action()
             refresh()
-        } catch { message = error.localizedDescription }
+        } catch { selection.message = error.localizedDescription }
     }
     private func choose() {
         let picker = NSOpenPanel()
@@ -175,7 +180,7 @@ struct ModsView: View {
                     do {
                         try files.createDirectory(at:library.folder,withIntermediateDirectories:true)
                         if !NSWorkspace.shared.open(library.folder) { throw ModIssue("Couldn’t open the folder.") }
-                    } catch { message = error.localizedDescription }
+                    } catch { selection.message = error.localizedDescription }
                 }
             }
             HStack {
@@ -184,7 +189,7 @@ struct ModsView: View {
                 Button("Install…",systemImage:"plus",action:choose).controlSize(.large)
                     .buttonStyle(.borderedProminent).tint(Color(rgb:0xab4162))
             }
-            Picker("Mod library",selection:$multiplayer) {
+            Picker("Mod library",selection:$selection.multiplayer) {
                 Text("Story").tag(false)
                 Text("SixM").tag(true)
             }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
@@ -226,8 +231,8 @@ struct ModsView: View {
                     }
                 }
             }
-            Text(message.isEmpty ? "New mods start disabled. Enable only plugins you trust. They run as code inside the game." : message)
-                .font(.callout).foregroundStyle(message.isEmpty ? muted : coral).fixedSize(horizontal:false,vertical:true)
+            Text(selection.message.isEmpty ? "New mods start disabled. Enable only plugins you trust. They run as code inside the game." : selection.message)
+                .font(.callout).foregroundStyle(selection.message.isEmpty ? muted : coral).fixedSize(horizontal:false,vertical:true)
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .onAppear { refresh() }.onChange(of:multiplayer) { refresh() }
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in refresh() }
