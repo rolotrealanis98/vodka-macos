@@ -7,7 +7,8 @@ import re
 import statistics
 import xml.etree.ElementTree as ET
 
-LABELS = {"process", "formatted-label", "gpu-state"}
+LABELS = {"process", "formatted-label", "gpu-state", "gpu-channel-name"}
+CHANNELS = {"Vertex": "Render", "Fragment": "Render", "Compute": "Compute", "Blit": "Blit"}
 TIMES = {"duration", "start-time"}
 
 
@@ -38,6 +39,10 @@ def intervals(source, pid, commands=None):
         label = fields.get("formatted-label", "")
         match = re.search(r":(Render|Compute|Blit) Command (\d+)", label)
         kind = match[1] if match else "Other"
+        # Metal 4 can omit encoder names and command indices. The hardware
+        # channel still identifies execution, but cannot imply encoded order.
+        if not match and label.startswith("GPU Execution "):
+            kind = CHANNELS.get(fields.get("gpu-channel-name"), "Other")
         if ":MetalFX_Temporal_" in label:
             kind = "MetalFX"
         buffer = fields.get("metal-command-buffer-id")

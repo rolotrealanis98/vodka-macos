@@ -5,6 +5,22 @@ from metal_intervals import blit_counts, cycles, intervals
 
 
 class MetalIntervals(unittest.TestCase):
+    def test_generic_metal4_labels_use_channels_without_inventing_blits(self):
+        source = io.StringIO("""<node>
+        <row><start-time id="1">12</start-time><duration id="2">18</duration>
+          <gpu-channel-name id="3" fmt="Fragment"/>
+          <formatted-label id="4" fmt="GPU Execution  (wine (92)) 0xd614ca1b"/>
+          <gpu-state id="5" fmt="Active"/><process id="6" fmt="wine (92)"/>
+          <metal-command-buffer-id id="7">77</metal-command-buffer-id></row>
+        <row><start-time ref="1"/><duration ref="2"/><gpu-channel-name id="8" fmt="Compute"/>
+          <formatted-label ref="4"/><gpu-state ref="5"/><process ref="6"/>
+          <metal-command-buffer-id ref="7"/></row>
+        </node>""")
+        commands = {}
+        self.assertEqual(list(intervals(source, 92, commands)),
+                         [(12, 30, "Render", False), (12, 30, "Compute", False)])
+        self.assertFalse(commands)
+
     def test_xml_uses_recorded_pid_and_first_duration(self):
         source = io.StringIO("""<trace-query-result><node>
         <row><start-time id="1">12</start-time><duration id="2">18</duration>
