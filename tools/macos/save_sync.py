@@ -19,6 +19,8 @@ PROFILES = Path.home()/".cache/vodka-macos/profiles"
 STUDIO = (PROFILES/"m5-play/launcher.json").is_file()
 PROFILE = PROFILES/("m5-play" if STUDIO else "crossarch-ultra")
 PEER = "mbp-ts" if STUDIO else "m5"
+ICLOUD = Path.home()/"Library/Mobile Documents/com~apple~CloudDocs"
+DEVICE = "studio" if STUDIO else "macbook"
 SAVE = Path("data/7952987A/saves/0009000000000001/00000000-0000-0000-0000-00007952987a")
 CONTAINER = re.compile(r"(SARC[0-9]{4}|Player)~[0-9a-f]{16}")
 
@@ -150,12 +152,16 @@ def roam_folder(profile, key):
     return folder
 
 
+def mission(header):
+    return header[40:].decode("utf-16le", "replace").split("\0")[0] if header.startswith(b"ASAV") else ""
+
+
 def describe(folder):
     slots = inspect(folder/SAVE)
     latest = max((v["modified"], k, v["version"]) for k, v in slots.items() if k.startswith("SARC"))
     with (folder/SAVE/latest[1]/latest[2]/"0").open("rb") as f:
         header = f.read(168)
-    title = header[40:].decode("utf-16le", "replace").split("\0")[0] if header.startswith(b"ASAV") else ""
+    title = mission(header)
     return dict(id=folder.name, name=(folder/"name.txt").read_text(), title=title,
                 modified=latest[0]/1e9)
 
@@ -211,8 +217,100 @@ def copy_progress(profile, name, source=None):
         raise
 
 
+def cloud_folder():
+    require(ICLOUD.is_dir(), "iCloud Drive is unavailable. Your progress is saved locally.")
+    folder = ICLOUD/"GTA VI"/"Story"
+    require(folder.resolve() == ICLOUD.resolve()/"GTA VI"/"Story", "Unexpected iCloud folder link.")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def latest_snapshot(folder, device):
+    pattern = re.compile(rf"{device}-[0-9]{{19}}-[0-9a-f]{{64}}\.json")
+    return max((p for p in folder.iterdir() if pattern.fullmatch(p.name)), default=None)
+
+
+def snapshot(path):
+    require(not path.is_symlink() and path.is_file() and path.stat().st_size <= 64*1024*1024,
+            "Unrecognized iCloud save.")
+    if getattr(path.stat(), "st_flags", 0) & 0x40000000:  # SF_DATALESS
+        subprocess.run(["/usr/bin/brctl", "download", str(path)], capture_output=True, timeout=5)
+        raise ValueError("Downloading the iCloud save. Check again in Tools before importing.")
+    raw = path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == path.stem.split("-")[-1], "Incomplete iCloud save. Retry later.")
+    saved = json.loads(raw)
+    require(isinstance(saved, dict) and isinstance(saved.get("slots"), dict))
+    slots = saved["slots"]
+    for name, item in slots.items():
+        require(CONTAINER.fullmatch(name) and isinstance(item, dict) and isinstance(item["files"], dict)
+                and type(item["modified"]) is int and 0 < item["modified"] < 2**63)
+        require({k: hashlib.sha256(base64.b64decode(v, validate=True)).hexdigest()
+                 for k, v in item["files"].items()} == item["hashes"])
+    require(summary(slots)["id"] == saved["id"])
+    return saved
+
+
+def progress(slots):
+    newest = max((v["modified"], k) for k, v in slots.items() if k.startswith("SARC"))[1]
+    return dict(summary(slots), title=mission(base64.b64decode(slots[newest]["files"]["0"][:224])))
+
+
+def cloud(args):
+    folder = cloud_folder()
+    peer = "macbook" if DEVICE == "studio" else "studio"
+    local = inspect(PROFILE/SAVE, payload=True)
+    here = progress(local)
+    receipt = PROFILE/"icloud-receipt.json"
+    state = json.loads(receipt.read_text()) if receipt.is_file() else {}
+    if args == ["cloud-publish"]:
+        require(summary(inspect(PROFILE/SAVE))["id"] == here["id"], "Saves changed while copying.")
+        previous = latest_snapshot(folder, DEVICE)
+        if previous and previous.name == state.get("published") and state.get("local") == here["id"]:
+            return here
+        raw = json.dumps(dict(id=here["id"], slots=local, based=state.get("accepted")),
+                         sort_keys=True, separators=(",", ":")).encode()
+        require(len(raw) <= 64*1024*1024, "Save too large for iCloud snapshots.")
+        name = f"{DEVICE}-{time.time_ns()}-{hashlib.sha256(raw).hexdigest()}.json"
+        with tempfile.NamedTemporaryFile(dir=folder, prefix=".partial-", delete=False) as f:
+            pending = Path(f.name)
+            f.write(raw)
+        pending.replace(folder/name)
+        state.update(local=here["id"], published=name)
+        result = here
+    else:
+        path = latest_snapshot(folder, peer)
+        if path is None:
+            require(args == ["cloud-check"], "The iCloud save is no longer available.")
+            return dict(local=here)
+        incoming = snapshot(path)
+        other = progress(incoming["slots"])
+        if args == ["cloud-check"]:
+            result = dict(local=here, peer=other, file=path.name,
+                          seen=state.get("accepted") == other["id"] or state.get("kept") == path.name,
+                          independent=incoming.get("based") != here["id"])
+            if here["id"] != other["id"] or not receipt.exists():
+                return result
+            state.update(accepted=other["id"])
+        else:
+            require(len(args) == 3 and args[2] == path.name and args[1] == here["id"],
+                    "Story saves changed. Review again.")
+            if args[0] == "cloud-keep":
+                state.update(kept=path.name)
+            else:
+                require(args[0] == "cloud-import")
+                install(PROFILE, incoming["slots"], args[1], other["id"])
+                state.update(accepted=other["id"])
+            result = {"ok": True}
+    pending = receipt.with_suffix(".tmp")
+    pending.write_text(json.dumps(state))
+    pending.replace(receipt)
+    return result
+
+
 def main(args):
     with idle(PROFILE):
+        if args and args[0] in ("cloud-publish", "cloud-check", "cloud-import", "cloud-keep"):
+            return cloud(args)
         if args == ["copies"]:
             copies = []
             for folder in (PROFILE/"free-roam").glob("*"):

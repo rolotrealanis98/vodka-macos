@@ -116,7 +116,7 @@ struct Launcher: View {
                         .foregroundStyle(muted)
                 }
                 Button {
-                    session.requestPlay { session.run("--play") }
+                    session.requestPlay { session.checkCloud(play:true) }
                 } label: {
                     HStack {
                         if session.busy { ProgressView().controlSize(.small) }
@@ -329,8 +329,11 @@ struct Launcher: View {
 
     var tools: some View {
         VStack(alignment:.leading,spacing:11) {
-            Button { session.importSaves() } label: {
-                Label("Import saves from \(session.peerName)…",systemImage:"arrow.down.circle")
+            HStack {
+                Button("iCloud saves…",systemImage:"icloud") { session.checkCloud(play:false) }
+                    .help("Compare Story snapshots and choose before importing.")
+                Button("Import from \(session.peerName)…") { session.importSaves() }
+                    .help("Transfer Story saves directly between Macs.")
             }.controlSize(.large).disabled(session.busy)
             link("Save backups","clock.arrow.circlepath",profile.appendingPathComponent("save-backups"))
             link("Saved games","folder",profile.appendingPathComponent("data"))

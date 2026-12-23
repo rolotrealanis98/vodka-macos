@@ -455,8 +455,12 @@ struct DriveReport: Decodable {
                     self.tracking = nil
                     let hidden = self.playStage == "In game"
                     self.playStage = nil
-                    self.busy = false
                     if hidden { self.showLauncher?(true) }
+                    if action == "--play" && copy == nil && self.cloudEnabled && self.showLauncher != nil {
+                        self.status = "Saving Story to iCloud Drive…"
+                        await self.publishStory()
+                    }
+                    self.busy = false
                     self.failed = !success
                     if !success && canRollBack {
                         self.options.verified = true

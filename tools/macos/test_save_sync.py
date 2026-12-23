@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import save_sync as sync
@@ -85,3 +86,50 @@ class SaveSync(unittest.TestCase):
         (folder/"data").symlink_to(self.profile/"data")
         with self.assertRaises(ValueError):
             sync.roam_data(self.profile, folder.name)
+
+    def cloud(self, device, *args):
+        profile = self.profile if device == "studio" else self.profile/"second"
+        with patch.multiple(sync, PROFILE=profile, DEVICE=device, ICLOUD=self.profile/"drive"):
+            return sync.cloud(list(args))
+
+    def cloud_pair(self):
+        (self.profile/"drive").mkdir()
+        peer = slot(self.profile/"second"/sync.SAVE, b"ASAV"+bytes(36)+"Down to Earth".encode("utf-16le"))
+        (self.saves/"SettingsProfileSettings").write_bytes(b"private")
+        self.cloud("studio", "cloud-publish")
+        self.cloud("macbook", "cloud-publish")
+        return peer
+
+    def test_cloud_preserves_both_branches_until_confirmation(self):
+        peer = self.cloud_pair()
+        self.cloud("studio", "cloud-publish")
+        snapshots = list((self.profile/"drive/GTA VI/Story").glob("*.json"))
+        self.assertEqual(len(snapshots), 2)
+        self.assertTrue(all(b"SettingsProfileSettings" not in p.read_bytes() for p in snapshots))
+        review = self.cloud("studio", "cloud-check")
+        self.assertTrue(review["independent"])
+        self.assertEqual(review["peer"]["title"], "Down to Earth")
+        self.cloud("studio", "cloud-keep", self.before, review["file"])
+        self.assertTrue(self.cloud("studio", "cloud-check")["seen"])
+        self.assertEqual((self.local/"0").read_bytes(), b"original")
+        self.cloud("studio", "cloud-import", self.before, review["file"])
+        self.assertEqual((self.local/"0").read_bytes(), (peer/"0").read_bytes())
+        self.assertEqual((self.saves/"SettingsProfileSettings").read_bytes(), b"private")
+        backup, = (self.profile/"save-backups").glob("*/saves")
+        self.assertEqual(sync.summary(sync.inspect(backup))["id"], self.before)
+
+    def test_cloud_stale_review_and_corrupt_snapshot(self):
+        peer = self.cloud_pair()
+        review = self.cloud("studio", "cloud-check")
+        (peer/"0").write_bytes(b"later")
+        self.cloud("macbook", "cloud-publish")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.cloud("studio", "cloud-import", self.before, review["file"])
+        review = self.cloud("studio", "cloud-check")
+        (self.local/"0").write_bytes(b"new local")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.cloud("studio", "cloud-import", self.before, review["file"])
+        (self.profile/"drive/GTA VI/Story"/review["file"]).write_bytes(b"partial")
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.cloud("studio", "cloud-check")
+        self.assertEqual((self.local/"0").read_bytes(), b"new local")
