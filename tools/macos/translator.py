@@ -25,7 +25,7 @@ RENDER_SCALES = {
     "1080p": {**setup.RENDER_SCALES, "900p": "0.83333333", "960p": "0.88888889",
               "1008p": "0.93333333", "1080p": "1.0"},
     "1440p": {"960p": "0.66666667", "1080p": "0.75", "native": "1.0"},
-    "4k": {"1080p": "0.5"},  # 1920x1088 on the renderer's 16-pixel tile grid.
+    "4k": {"1080p": "0.5", "native": "1.0"},  # Half scale rounds to 1920x1088.
 }
 BINARY = ROOT / "target/x86_64-pc-windows-gnullvm" / PROFILE / "vodka.exe"
 KERNELS = ROOT / "target/macos/arm64ec/vodka_arm64ec.dll"
@@ -237,7 +237,7 @@ def main(argv=None):
     parser.add_argument("--draw-distance", type=int, choices=(100, 125, 150),
                         help="object and grass detail distance as a percentage of the title default")
     parser.add_argument("--verified-renderer", action="store_true", help="use the pinned x64 rollback build for play")
-    parser.add_argument("--reflection-trial", action="store_true", help="isolated x64 native 1440p full-reflection trial")
+    parser.add_argument("--reflection-trial", action="store_true", help="isolated x64 native 1440p or Series X 4K full-reflection trial")
     parser.add_argument("--validate-options", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--benchmark-profile", choices=("city", "night", "rain", "water"),
                         help="use a matching private snapshot from benchmark-seeds with --motion")
@@ -331,11 +331,14 @@ def main(argv=None):
     variant = "crossarch-ec" if args.arm64ec else args.translator
     if args.native_host:
         variant = "crossarch-native"
+    native_4k = args.output == "4k" and args.render_mode == "native"
+    if native_4k and args.console != "series-x":
+        parser.error("native 4K requires Series X")
     if args.reflection_trial:
         if (args.translator != CROSS or args.verified_renderer or args.native_host or args.arm64ec
                 or not (args.play or args.prepare_only or args.check) or not args.full_reflections
-                or args.output != "1440p" or args.render_mode != "native" or not args.real_frames):
-            parser.error("--reflection-trial requires CrossArch native 1440p, full reflections and real frames")
+                or args.output not in ("1440p", "4k") or args.render_mode != "native"):
+            parser.error("--reflection-trial requires CrossArch, full reflections and native 1440p or Series X native 4K")
         variant = "crossarch-reflections"
         if not args.validate_options:
             binary_path = reflection_trial()
@@ -490,8 +493,10 @@ def main(argv=None):
             overrides["LARP_DLSS_JITTER"] = "negate"
     if args.render_mode == "1080p" and args.output == "1440p":
         overrides.update(LARP_MACOS_EXACT_1080P="1", LARP_UPSCALER="dlss")
-    if args.render_mode == "native" and args.output == "1440p":
+    if args.render_mode == "native" and args.output in ("1440p", "4k"):
         overrides["LARP_UPSCALER"] = "dlss"
+    if native_4k and not args.real_frames:
+        overrides.update(LARP_MVFG_FALLBACK="0", LARP_PANEL_SCALE="75")
     if args.render_mode in ("960p", "1008p", "1080p"):
         overrides.update(LARP_PERF_OVERLAY="mini", LARP_PANEL_SCALE="75")
         if not args.real_frames:

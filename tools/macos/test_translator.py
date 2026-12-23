@@ -507,6 +507,19 @@ class Comparison(unittest.TestCase):
             for key in ("LARP_RESOLUTION", "LARP_UPSCALER_SCALE", "LARP_FRAME_GENERATION",
                         "LARP_FULL_REFLECTIONS", "LARP_DRAW_SCALE", "LARP_SHADER_REPLACE", "LARP_DATA_DIR"):
                 self.assertEqual(x[key], grid[key])
+            uhd = [*args, "--output", "4k", "--render-mode", "native", "--fps", "60",
+                   "--reflection-trial", "--full-reflections", "--draw-distance", "125", "--prewarm"]
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                t.main(uhd)
+            with patch.object(t, "reflection_trial", return_value=trial):
+                t.main([*uhd, "--console", "series-x"])
+            x4k = run.call_args.kwargs["env"]
+            self.assertEqual(x4k["LARP_RESOLUTION"], "3840x2160")
+            self.assertEqual(x4k["LARP_UPSCALER_SCALE"], "1.0")
+            self.assertEqual(x4k["LARP_FRAME_GENERATION"], "2x")
+            self.assertEqual(x4k["LARP_FRAME_GENERATOR"], "dlss")
+            self.assertEqual(x4k["VODKA_RETINA"], "Y")
+            self.assertEqual(x4k["WINEPREFIX"], x["WINEPREFIX"])
             self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--render-mode", "ultra-quality"])
