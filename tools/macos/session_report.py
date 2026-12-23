@@ -52,6 +52,8 @@ def shader_count(directory):
 
 def summary(lines):
     samples, intervals = [], []
+    busy = []
+    recent = []
     frames = hits = misses = peak = 0
     seconds = 0.0
     pressure = None
@@ -61,17 +63,23 @@ def summary(lines):
         if "macOS real frame samples" in line:
             match = re.search(r"interval_us=\[([\d, ]+)\]", line)
             if match:
-                intervals.extend(int(v) for v in re.findall(r"\d+", match[1]) if int(v) > 0)
+                recent = [int(v) for v in re.findall(r"\d+", match[1]) if int(v) > 0]
+                intervals.extend(recent)
         elif "macOS frame rates " in line:
+            batch, recent = recent, []
             row = dict(re.findall(r"(\w+)=([\d.]+)", line))
             try:
                 duration, real = float(row["seconds"]), int(row["real"])
+                draws, generated = int(row.get("draws_per_frame", 0)), int(row.get("generated", 0))
+                hitches = int(row.get("over_100ms", 0))
             except (KeyError, ValueError):
                 continue
             if math.isfinite(duration) and duration > 0 and real:
                 frames += real
                 seconds += duration
                 samples.append(1000 * duration / real)
+                if draws >= 3000:
+                    busy.append((duration, real, generated, hitches, batch))
         elif "macOS texture reuse" in line:
             row = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", line)}
             hits += row.get("kept_hits", 0) + row.get("shown_hits", 0)
@@ -85,13 +93,24 @@ def summary(lines):
                 packs.append(int(match[1]))
     if not frames:
         return None
+    # Exclude menus and loading from the gameplay comparison. Older renderers
+    # omit real intervals during FG: never infer a 1% low from partial samples.
+    presented = None
+    if busy:
+        seconds = sum(b[0] for b in busy)
+        frames = sum(b[1] for b in busy)
+        presented = (frames + sum(b[2] for b in busy))/seconds
+        samples = [1000 * b[0]/b[1] for b in busy]
+        intervals = [v for b in busy for v in b[4]] if all(b[4] for b in busy) else []
     slow = sorted(intervals, reverse=True)[:math.ceil(len(intervals)/100)]
     # Bound the chart without hiding spikes in long sessions.
     step = math.ceil(len(samples)/100)
-    return dict(fps=frames/seconds, low=1e6*len(slow)/sum(slow) if slow else None,
+    return dict(fps=frames/seconds, presented=presented, low=1e6*len(slow)/sum(slow) if slow else None,
                 timeline=[max(samples[i:i+step]) for i in range(0, len(samples), step)],
                 cache=100*hits/(hits+misses) if hits+misses else None, peak=peak/2**30,
-                available=pressure, shaders=packs, hitches=sum(v > 100000 for v in intervals),
+                available=pressure, shaders=packs,
+                hitches=sum(b[3] for b in busy) if busy else sum(v > 100000 for v in intervals),
+                within30=100*sum(v <= 33333 for v in intervals)/len(intervals) if intervals else None,
                 timely=100*sum(v <= 20000 for v in intervals)/len(intervals) if intervals else None)
 
 

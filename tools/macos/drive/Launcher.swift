@@ -295,20 +295,25 @@ struct Launcher: View {
         if let r = session.report, !r.timeline.isEmpty {
             VStack(alignment:.leading,spacing:9) {
                 HStack {
-                    Text("Last logged play").font(.headline)
+                    Text(r.presented == nil ? "Last logged play" : "Busy scenes").font(.headline)
                     Spacer()
-                    Text(String(format:"%.1f real FPS",r.fps)).bold()
+                    if let presented = r.presented {
+                        Text(String(format:"%.1f real · %.1f presented FPS",r.fps,presented)).bold()
+                    } else {
+                        Text(String(format:"%.1f real FPS",r.fps)).bold()
+                    }
                 }
                 Chart {
                     ForEach(r.timeline.indices,id:\.self) { i in
                         LineMark(x:.value("Sample",i),y:.value("Frame time (ms)",r.timeline[i])).foregroundStyle(coral)
                     }
-                    RuleMark(y:.value("50 FPS",20)).lineStyle(StrokeStyle(dash:[4,4])).foregroundStyle(muted)
+                    RuleMark(y:.value("30 FPS",1000.0/30)).lineStyle(StrokeStyle(dash:[4,4])).foregroundStyle(muted)
                 }.chartXAxis(.hidden).frame(height:67)
-                Text("Frame time (ms) · peak sample per group · target 20 ms").font(.caption).foregroundStyle(muted)
-                if let low = r.low, let timely = r.timely {
-                    Text(String(format:"1%% low %.1f FPS   ·   %.1f%% ≤20 ms   ·   %d hitches",low,timely,r.hitches))
+                Text("Real frame time · peak sample per group · target 33.3 ms").font(.caption).foregroundStyle(muted)
+                if let low = r.low, let timely = r.within30 {
+                    Text(String(format:"1%% low %.1f FPS   ·   %.1f%% within 33.3 ms",low,timely))
                 }
+                Text("\(r.hitches) hitches over 100 ms").help("Busy scenes use intervals with at least 3,000 draws per frame.")
                 if let cache = r.cache {
                     Text(String(format:"Texture reuse %.1f%%   ·   %.2f GiB peak",cache,r.peak))
                 }

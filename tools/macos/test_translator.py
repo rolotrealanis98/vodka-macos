@@ -88,6 +88,19 @@ class Comparison(unittest.TestCase):
         self.assertEqual(session["shaders"], [109])
         self.assertIsNone(t.session_report.summary(["shader replacements: folder read usable=0"]))
 
+    def test_busy_summary_uses_actual_generated_counts_and_excludes_menus(self):
+        lines = [
+            "macOS real frame samples interval_us=[16667]",
+            "macOS frame rates seconds=1 real=60 generated=0 draws_per_frame=120 over_100ms=0",
+            "macOS frame rates seconds=2 real=50 generated=48 draws_per_frame=8000 over_100ms=2",
+            "macOS frame rates seconds=1 real=31 generated=29 draws_per_frame=3100 over_100ms=0",
+        ]
+        report = t.session_report.summary(lines)
+        self.assertEqual((report["fps"],report["presented"],report["hitches"]), (27,158/3,2))
+        self.assertIsNone(report["low"])
+        self.assertIsNone(report["within30"])
+        self.assertEqual(report["timeline"], [40,1000/31])
+
     def test_shader_inventory_rejects_empty_and_mismatched_layouts(self):
         pack = self.root/"pack"
         (pack/"wide").mkdir(parents=True)

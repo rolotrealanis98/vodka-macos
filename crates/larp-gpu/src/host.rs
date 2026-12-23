@@ -15915,7 +15915,8 @@ impl Meter {
                 let [kept_hits, shown_hits, misses, retained, evicted] = crate::mips::take_reuse_counts();
                 // Emit each interval once. The launcher aggregates the slowest
                 // 1% over the session rather than averaging window percentiles.
-                if generated == 0 && !recent.is_empty() {
+                // These intervals are between real frames even during interpolation.
+                if !recent.is_empty() {
                     tracing::info!(interval_us = ?recent, "macOS real frame samples");
                 }
                 tracing::info!(

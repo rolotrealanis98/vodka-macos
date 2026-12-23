@@ -274,6 +274,8 @@ func gameRunning() throws -> Bool {
 
 struct DriveReport: Decodable {
     var pressure: String? = nil
+    var presented: Double? = nil
+    var within30: Double? = nil
     let fps: Double
     let low, cache, available, timely: Double?
     let peak: Double
