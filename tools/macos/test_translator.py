@@ -497,6 +497,16 @@ class Comparison(unittest.TestCase):
             self.assertNotEqual(grid["WINEPREFIX"], env["WINEPREFIX"])
             self.assertTrue(grid["LARP_SHADER_REPLACE"].endswith(r"trial\shader-replace"))
             self.assertEqual((Path(grid["VODKA_COMPARE_BIN"])/"vodka.exe").read_bytes(), trial.read_bytes())
+            with patch.object(t, "reflection_trial", return_value=trial):
+                t.main([*qhd, "--reflection-trial", "--full-reflections", "--draw-distance", "125",
+                        "--console", "series-x"])
+            x = run.call_args.kwargs["env"]
+            self.assertEqual(run.call_args.args[0][3:5], ["--console", "series-x"])
+            self.assertNotEqual(x["WINEPREFIX"], grid["WINEPREFIX"])
+            self.assertNotEqual(x["VODKA_COMPARE_BIN"], grid["VODKA_COMPARE_BIN"])
+            for key in ("LARP_RESOLUTION", "LARP_UPSCALER_SCALE", "LARP_FRAME_GENERATION",
+                        "LARP_FULL_REFLECTIONS", "LARP_DRAW_SCALE", "LARP_SHADER_REPLACE", "LARP_DATA_DIR"):
+                self.assertEqual(x[key], grid[key])
             self.assertNotIn("LARP_MACOS_CACHED_DRAWS", ultra)
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 t.main([*args, "--render-mode", "ultra-quality"])

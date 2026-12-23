@@ -220,8 +220,10 @@ def main(argv=None):
     parser.add_argument("translator", choices=("rosetta", CROSS))
     parser.add_argument("--wine", help="Wine root, bin/wine, MetalSharp Wine or CrossOver application")
     parser.add_argument("--gptk", help="GPTK 4 beta 4 redist/lib or containing directory")
+    parser.add_argument("--console", choices=("series-s", "series-x"), default="series-s",
+                        help="console model for the isolated reflection comparison")
     parser.add_argument("--output", choices=tuple(OUTPUT_SIZES), default="720p",
-                        help="Series S output size (1440p requires --render-mode 960p, 1080p or native)")
+                        help="output size (1440p requires --render-mode 960p, 1080p or native)")
     parser.add_argument("--render-mode", choices=sorted(set().union(*RENDER_SCALES.values())),
                         help="select the internal render scale for 1080p, 1440p or 4k output")
     parser.add_argument("--no-effects", action="store_true", help="disable screen effects and sharpening for this launch")
@@ -337,6 +339,10 @@ def main(argv=None):
         variant = "crossarch-reflections"
         if not args.validate_options:
             binary_path = reflection_trial()
+    if args.console == "series-x":
+        if not args.reflection_trial:
+            parser.error("Series X comparison requires --reflection-trial")
+        variant += "-series-x"
     if args.motion:
         variant += "-" + args.motion
     if args.no_play_log and (not (args.play or args.check) or args.gpu_times or args.temporal_test):
@@ -730,7 +736,7 @@ def main(argv=None):
         if time_next:
             timing_request.unlink()
         with session_report.monitor(env, home, strict_pack and args.streaming) as pressure:
-            subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", "series-s", str(game),
+            subprocess.run(["sh", "tools/macos/vodka.sh", "run", "--console", args.console, str(game),
                             "--execute", "--", "-skipToIIS"], env=env, cwd=ROOT, stdout=stream,
                            stderr=subprocess.STDOUT, check=True)
     if args.play and not args.no_play_log:
